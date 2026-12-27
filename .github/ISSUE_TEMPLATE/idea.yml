@@ -1,0 +1,31 @@
+name: Idea
+description: Something Moneylamp could do, or do better
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please look at [what is next, and what is not planned](https://github.com/sahaavi/moneylamp/blob/main/ROADMAP.md)
+        first. If somebody had the same idea, a 👍 there helps more than a second issue.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to know or get done?
+      description: The situation, not the solution. Made-up figures only, please.
+      placeholder: At the end of a trip I want to see...
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you do it today?
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it work?
+  - type: checkboxes
+    id: build
+    attributes:
+      label: Would you like to build it?
+      options:
+        - label: Yes, once we agree on how it should work.

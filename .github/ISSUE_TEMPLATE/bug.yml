@@ -1,0 +1,58 @@
+name: Something is wrong
+description: Moneylamp does something it should not, or a figure is wrong
+labels: [bug]
+body:
+  - type: checkboxes
+    attributes:
+      label: Before you send it
+      options:
+        - label: There is no real name, figure, statement or key in this text or in a picture. Made-up ones are fine.
+          required: true
+        - label: I looked for the same problem in the other issues.
+          required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it too?
+      description: The steps, starting from an empty app or from `sample_data`. For an agent, what you asked it, with made-up figures.
+      placeholder: |
+        1. Open Activity
+        2. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where?
+      options:
+        - A page in the app
+        - Logging with an AI agent
+        - Installing or updating
+        - Backup or restore
+        - Somewhere else
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: At the bottom of Settings.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Your browser, system or agent
+      placeholder: Firefox on Windows, Claude Code
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: An error message or a picture. Look through it for real data first.

@@ -1,6 +1,8 @@
 # Contributing
 
 Thank you. For anything bigger than a small fix, open an issue first, so nobody builds something that will not fit.
+[What is next](ROADMAP.md) also says what is not planned. You can help without code too: say what is unclear, or try
+to repeat a problem somebody reported.
 
 1. Read [AGENTS.md](AGENTS.md): the rules the product keeps, the limits on the code, and the commands. It is written
    for people and for coding agents.
@@ -13,4 +15,11 @@ To see your change in the browser, start the app on port 8080 and run `npm --pre
 **Never** add a real statement, export, name or key, also not in an issue or a picture. `sample_data` fills an app with
 a made-up person.
 
-By contributing you agree that your work is published under the [AGPL-3.0](LICENSE).
+## Licence
+
+What you contribute stays yours. By contributing you agree that:
+- you wrote it yourself, or may pass it on;
+- it is published under the [AGPL-3.0](LICENSE);
+- the owner of this project, [sahaavi](https://github.com/sahaavi), may also publish it under other licences. Without
+  this, a later change of licence would need a yes from everybody who ever helped. What is already published under the
+  AGPL-3.0 stays available under it.
