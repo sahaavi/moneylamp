@@ -46,7 +46,8 @@ test('a large purchase is worth a look', async ({ page }) => {
   const card = page.getByRole('link', { name: 'Canoe Club' })
   await expect(card).toContainText('Largest in Fun')
   await card.click()
-  await expect(page.getByRole('button', { name: 'Canoe Club' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Show all, not only Canoe Club' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Canoe Club' }).filter({ hasText: '$900.00' })).toBeVisible()
 })
 
 test('say what an investment is worth', async ({ page }) => {
