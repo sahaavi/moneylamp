@@ -1,0 +1,13 @@
+<!-- For anything bigger than a small fix, open an issue first. One problem per pull request. -->
+
+**What can a person do now that they could not before?**
+
+
+**Issue:** Fixes #
+
+**How I checked it:** <!-- What you did and what you saw. For a page: a picture, on desktop and phone width. -->
+
+
+- [ ] `scripts/check` passes, and `scripts/journeys` if a page changed
+- [ ] There is no real name, figure, statement or key in it, also not in a picture
+- [ ] I agree to the [licence terms](https://github.com/sahaavi/moneylamp/blob/main/CONTRIBUTING.md#licence)

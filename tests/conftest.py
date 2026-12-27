@@ -87,6 +87,12 @@ def freeze_day(monkeypatch):
     return freeze
 
 
+@pytest.fixture(autouse=True)
+def a_fixed_day(freeze_day):
+    """The dates in the tests are fixed, so today is too. A test can still pick another day."""
+    freeze_day(2026, 12, 26)
+
+
 @pytest.fixture
 def make_agent(book):
     """A connected agent. Call it with a tool name and arguments, the way Claude Code does."""
