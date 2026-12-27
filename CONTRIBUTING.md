@@ -1,8 +1,8 @@
 # Contributing
 
 Thank you. For anything bigger than a small fix, open an issue first, so nobody builds something that will not fit.
-[What is next](ROADMAP.md) also says what is not planned. You can help without code too: say what is unclear, or try
-to repeat a problem somebody reported.
+Some things are [not planned](README.md#what-it-does-not-do). You can help without code too: say what is unclear, or
+try to repeat a problem somebody reported.
 
 1. Read [AGENTS.md](AGENTS.md): the rules the product keeps, the limits on the code, and the commands. It is written
    for people and for coding agents.

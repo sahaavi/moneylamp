@@ -5,8 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Please look at [what is next, and what is not planned](https://github.com/sahaavi/moneylamp/blob/main/ROADMAP.md)
-        first. If somebody had the same idea, a 👍 there helps more than a second issue.
+        Please look first at [what Moneylamp does not do](https://github.com/sahaavi/moneylamp#what-it-does-not-do), and at
+        the other issues. If somebody had the same idea, a 👍 there helps more than a second issue.
   - type: textarea
     id: problem
     attributes:

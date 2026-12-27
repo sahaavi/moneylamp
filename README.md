@@ -71,7 +71,7 @@ statement you give your agent, say it is.
 
 ## Take part
 
-[What is next](ROADMAP.md) · [How it is built](ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md) · [Report a security problem](SECURITY.md)
+[How it is built](ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md) · [Report a security problem](SECURITY.md)
 
 Licence: [AGPL-3.0](LICENSE). Use it, change it and share it. If you offer a changed version to others over a
 network, share your changes too.
