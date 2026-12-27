@@ -1,0 +1,46 @@
+#!/bin/sh
+# Real browser, real app, made-up money, as a desktop and as a phone. Each part has an app and a
+# database of its own. First two halves with sample data, then the first day on an empty app. Four
+# side by side is the most that is still quick.
+# Needs the test database from AGENTS.md and `npx playwright install chromium-headless-shell`.
+cd "$(dirname "$0")/.." || exit 1
+npm --prefix web run --silent build > /dev/null || exit 1
+export POSTGRES_HOST=127.0.0.1 POSTGRES_PORT="${TEST_POSTGRES_PORT:-55450}" POSTGRES_USER=test POSTGRES_PASSWORD=test-only
+export DJANGO_SETTINGS_MODULE=moneylamp.settings
+
+journey() {
+  project=$1 part=$2 port=$3
+  export POSTGRES_DB="journey_${project}_$part" APP_URL="http://localhost:$port"
+  DATA_DIR=$(mktemp -d); export DATA_DIR
+  uv run python - <<'PY'
+import os, psycopg
+server = {"host": os.environ["POSTGRES_HOST"], "port": os.environ["POSTGRES_PORT"], "user": "test", "password": "test-only"}
+with psycopg.connect(**server, dbname="postgres", autocommit=True) as db:
+    db.execute(f"DROP DATABASE IF EXISTS {os.environ['POSTGRES_DB']} WITH (FORCE)")
+    db.execute(f"CREATE DATABASE {os.environ['POSTGRES_DB']}")
+PY
+  uv run python manage.py migrate -v0
+  if [ "$part" = first ]; then
+    pick="--grep @first"
+  else
+    pick="--grep-invert @first --shard $part/2"
+    uv run python manage.py sample_data > /dev/null
+  fi
+  .venv/bin/gunicorn moneylamp.wsgi -b "127.0.0.1:$port" --pythonpath src --threads 4 --log-level error & app=$!
+  for _ in $(seq 40); do curl -sf "$APP_URL/api/health" > /dev/null && break; sleep 0.5; done
+  (cd web && npx playwright test --project "$project" $pick --output "test-results/$project-$part"); result=$?
+  kill $app
+  return $result
+}
+
+failed=0
+all() { for job in "$@"; do wait "$job" || failed=1; done; }
+journey desktop 1 18101 & a=$!
+journey desktop 2 18102 & b=$!
+journey phone 1 18103 & c=$!
+journey phone 2 18104 & d=$!
+all $a $b $c $d
+journey desktop first 18105 & a=$!
+journey phone first 18106 & b=$!
+all $a $b
+exit $failed

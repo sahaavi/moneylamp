@@ -1,0 +1,30 @@
+#!/bin/sh
+# Everything that must pass before a commit. Needs the test database from AGENTS.md.
+# Two lanes side by side: the app and the web pages. More at once is slower, not faster.
+cd "$(dirname "$0")/.." || exit 1
+export DJANGO_SETTINGS_MODULE=moneylamp.settings_test
+step() {
+  name=$1; shift
+  if out=$("$@" 2>&1); then echo "ok    $name"; else echo "FAIL  $name"; echo "$out" | tail -40; fail=1; fi
+}
+app() {
+  fail=0
+  step "no prints"   sh -c '! grep -rnE "^\s*(print|breakpoint)\(|console\.log" src web/src'
+  step "no secrets"  sh -c '! git grep --untracked -nIE "BEGIN [A-Z ]*PRIVATE KEY|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|sk-[A-Za-z0-9]{30,}" -- . ":!uv.lock"'
+  step "lint"        uv run ruff check src tests
+  step "format"      uv run ruff format --check src tests
+  step "starts"      uv run python manage.py check
+  step "migrations"  uv run python manage.py makemigrations --check --dry-run
+  step "tests"       uv run pytest -q -n 6
+  return $fail
+}
+web() {
+  fail=0
+  for task in lint build test; do step "web $task" npm --prefix web run --silent $task; done
+  return $fail
+}
+app & app=$!
+web & web=$!
+wait $app; failed=$?
+wait $web || failed=1
+exit $failed

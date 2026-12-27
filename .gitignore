@@ -1,0 +1,16 @@
+.venv/
+.data/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+web/dist/
+web/test-results/
+.env
+.env.*
+!.env.example
+backups/
+.claude/
+.coverage
+*.tsbuildinfo

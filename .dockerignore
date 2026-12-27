@@ -1,0 +1,13 @@
+*
+!src
+!web
+!manage.py
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!docker/gunicorn.conf.py
+**/node_modules
+**/dist
+**/__pycache__
+**/*.egg-info

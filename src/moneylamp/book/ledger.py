@@ -1,0 +1,319 @@
+"""The only code that writes entries. Every change is one action that can be undone."""
+
+import hashlib
+import json
+from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from django.db import IntegrityError, transaction
+from django.db.models import Q
+
+from moneylamp.book import copies, stated
+from moneylamp.book.copies import Shared
+from moneylamp.book.drafts import Draft, Side, balance_draft
+from moneylamp.book.lookup import Lookup
+from moneylamp.book.models import Account, Action, Book, Entry, Member, Posting, Share, Version
+from moneylamp.book.setup import today
+from moneylamp.book.splits import Part
+from moneylamp.problems import Problem
+
+SIDE_FIELDS = (
+    "amount",
+    "currency",
+    "home_amount",
+    "account_id",
+    "category_id",
+    "sets_rate",
+    "row_key",
+)
+ENTRY_FIELDS = tuple(name for name in Draft.__dataclass_fields__ if name not in {"sides", "shares"})
+
+
+@dataclass(frozen=True)
+class Change:
+    """A new entry has no `entry`; a deleted entry has no `after`."""
+
+    entry: Entry | None
+    after: Draft | None
+
+
+@dataclass(frozen=True)
+class Request:
+    """Lets a repeated tap or a retried call find what it already did."""
+
+    id: str = ""
+    content: str = ""
+
+    @property
+    def digest(self) -> str:
+        return hashlib.sha256(self.content.encode()).hexdigest() if self.id else ""
+
+
+def request_for(request_id: str, content: dict) -> Request:
+    return Request(request_id, json.dumps(content, sort_keys=True, default=str))
+
+
+TWICE = {"statement_row_once": "statement row", "one_copy_each": "shared entry"}
+
+
+def lock(*own: Book) -> None:
+    """One change at a time per book, so two calls cannot both record the same thing.
+
+    What people split changes the books of the whole group, so these wait for each other too.
+    Everyone takes the books in the same order, or two could wait for each other for ever.
+    """
+    groups = Member.objects.filter(account__book__in=own, left=False).values("group")
+    together = Member.objects.filter(group__in=groups, left=False).values("account__book")
+    books = Book.objects.filter(Q(pk__in=[book.pk for book in own]) | Q(pk__in=together))
+    list(books.select_for_update().order_by("pk"))
+
+
+def earlier(book: Book, request: Request) -> Action | None:
+    if not request.id:
+        return None
+    action = book.actions.filter(request_id=request.id).first()
+    if action and action.request_hash != request.digest:
+        message = "This request id was used for something else. Use a new one."
+        raise Problem(message, code="request_reused", status=409)
+    return action
+
+
+def drafts_of(entries: Sequence[Entry]) -> dict[int, Draft | None]:
+    """What the given entries look like now. Deleted ones are None."""
+    sides = defaultdict(list)
+    rows = Posting.objects.filter(entry__in=entries).order_by("id")
+    for entry_id, *values in rows.values_list("entry_id", *SIDE_FIELDS):
+        sides[entry_id].append(Side(*values))
+    shares = defaultdict(list)
+    parts = Share.objects.filter(entry__in=[entry for entry in entries if entry.group_id])
+    for entry_id, *values in parts.order_by("id").values_list(
+        "entry_id", "member_id", "weight", "amount"
+    ):
+        shares[entry_id].append(Part(*values))
+    return {
+        entry.pk: None
+        if entry.deleted
+        else Draft(
+            sides=tuple(sides[entry.pk]),
+            shares=tuple(shares[entry.pk]),
+            **{name: getattr(entry, name) for name in ENTRY_FIELDS},
+        )
+        for entry in entries
+    }
+
+
+def _write(book: Book, changes: Sequence[Change]) -> list[Entry]:
+    existing = [change.entry for change in changes if change.entry]
+    Posting.objects.filter(entry__in=existing).delete()
+    Share.objects.filter(entry__in=existing).delete()
+    entries = []
+    for change in changes:
+        entry = change.entry or Entry(book=book)
+        entry.deleted = change.after is None
+        for name in ENTRY_FIELDS if change.after else ():
+            setattr(entry, name, getattr(change.after, name))
+        entries.append(entry)
+    Entry.objects.bulk_create([entry for entry in entries if entry.pk is None])
+    if existing:
+        Entry.objects.bulk_update(existing, ["deleted", *ENTRY_FIELDS])
+    Posting.objects.bulk_create(
+        Posting(
+            entry=entry,
+            account_id=side.account,
+            category_id=side.category,
+            amount=side.amount,
+            currency=side.currency,
+            home_amount=side.home_amount,
+            sets_rate=side.sets_rate,
+            row_key=side.row_key,
+        )
+        for entry, change in zip(entries, changes, strict=True)
+        if change.after
+        for side in change.after.sides
+    )
+    Share.objects.bulk_create(
+        Share(entry=entry, member_id=part.member, weight=part.weight, amount=part.amount)
+        for entry, change in zip(entries, changes, strict=True)
+        if change.after
+        for part in change.after.shares
+    )
+    return entries
+
+
+def shared_with(book: Book, entry_id: int) -> Shared:
+    """What the entry of another member means for this person."""
+    entry = Entry.objects.select_related("book").get(pk=entry_id)
+    if entry.deleted or not entry.group_id:
+        message = f"{entry.book.name} has taken this back."
+        raise Problem(message, code="not_found", status=404)
+    member = Member.objects.select_related("account__book").get(
+        account__book=book, group=entry.group_id
+    )
+    return Shared(entry, drafts_of([entry])[entry.pk], member)
+
+
+def _check_own_opening(old: Draft) -> None:
+    """What was open on the day of joining belongs to the group, like all that came after."""
+    if Account.objects.filter(pk=old.sides[0].account, kind=Account.Kind.GROUP).exists():
+        message = "This was open when you joined. It changes when the group settles up."
+        raise Problem(message, code="recorded_by_other", status=409)
+
+
+def _own_copies(book: Book, before: dict, changes: Sequence[Change]) -> list[tuple[Shared, bool]]:
+    """The person changes their own copy, or says which account it was."""
+    found = []
+    for change in changes:
+        old, new = before.get(change.entry.pk) if change.entry else None, change.after
+        if old and old.kind == Entry.Kind.OPENING:
+            _check_own_opening(old)
+        copy = next((d for d in (new, old) if d and d.copy_of_id), None)
+        if copy:
+            kept = new if new and new.copy_of_id else None
+            shared = shared_with(book, copy.copy_of_id)
+            copies.check_own_change(shared, old if old and old.copy_of_id else None, kept)
+            found.append((shared, kept is not None))
+    return found
+
+
+def _last_copy(entry: Entry, member: Member) -> tuple[Entry | None, Draft | None, Draft | None]:
+    """The member's copy, what it is now, and what it was when it was last there."""
+    copy = entry.copies.filter(book=member.account.book).order_by("deleted", "-pk").first()
+    if copy is None:
+        return None, None, None
+    now = drafts_of([copy])[copy.pk]
+    version = copy.versions.order_by("-pk").first()
+    last = Draft.from_json(version.before) if version and version.before else None
+    if last and copies.own_account(last, member):
+        last = None
+    return copy, now, now or last
+
+
+def _tell_group(
+    book: Book, entries: Sequence[Entry], before: dict, changes: Sequence[Change], kind: Action.Kind
+) -> None:
+    """Bring the books of the others in line with what this person shared, changed or deleted."""
+    theirs: dict[Book, list[Change]] = defaultdict(list)
+    openings: dict[int, Member] = {}
+    for entry, change in zip(entries, changes, strict=True):
+        old, new = before.get(entry.pk), change.after
+        if copies.looks_the_same(old, new):
+            continue
+        gone = not (new and new.shares)
+        for member in copies.involved(entry, old, new):
+            if entry.pk < member.first_entry:
+                openings[member.pk] = member
+                continue
+            copy, now, last = _last_copy(entry, member)
+            shared = Shared(entry, old if gone else new, member)
+            own = now and copies.own_account(now, member)
+            after = copies.next_copy(shared, now if own else last, gone=gone)
+            if shared.needs_account and not gone and not own:
+                copies.ask(shared)
+            else:
+                copies.forget(shared)
+            if after != now:
+                theirs[member.account.book].append(Change(copy, after))
+    for member in openings.values():
+        theirs[member.account.book].append(opening(member))
+    for other, steps in theirs.items():
+        commit(other, steps, kind=kind, by=book.name, from_group=True)
+
+
+def opening(member: Member) -> Change:
+    """What the group owed someone on the day they joined, as one starting balance."""
+    entry = Entry.objects.filter(postings__account=member.account, kind=Entry.Kind.OPENING).first()
+    amount = copies.balance(member, before=member.first_entry)
+    lookup = Lookup(member.account.book)
+    day = entry.date if entry else today(member.account.book)
+    draft = balance_draft(member.account, amount, day, Entry.Kind.OPENING, lookup)
+    return Change(entry, draft)
+
+
+@transaction.atomic
+def commit(
+    book: Book,
+    changes: Sequence[Change],
+    *,
+    kind: Action.Kind,
+    by: str,
+    request: Request | None = None,
+    statement: dict | None = None,
+    from_group: bool = False,
+) -> Action:
+    """`from_group`: someone else in the group changed what they shared. All are locked then."""
+    if not from_group:
+        lock(book)
+    request = request or Request()
+    before = drafts_of([change.entry for change in changes if change.entry])
+    own_copies = [] if from_group else _own_copies(book, before, changes)
+    try:
+        with transaction.atomic():
+            entries = _write(book, changes)
+    except IntegrityError as error:
+        name = next((name for name in TWICE if name in str(error)), None)
+        if name is None:
+            raise
+        message = f"This would record the same {TWICE[name]} twice."
+        raise Problem(message, code="duplicate", status=409) from error
+    action = Action.objects.create(
+        book=book,
+        kind=kind,
+        by=by,
+        statement=statement or {},
+        request_id=request.id,
+        request_hash=request.digest,
+    )
+    Version.objects.bulk_create(
+        Version(
+            action=action,
+            entry=entry,
+            before=old.as_json() if (old := before.get(entry.pk)) else None,
+            after=change.after.as_json() if change.after else None,
+        )
+        for entry, change in zip(entries, changes, strict=True)
+    )
+    drafts = (*before.values(), *(change.after for change in changes))
+    stated.keep(book, [draft for draft in drafts if draft])
+    for shared, kept in own_copies:
+        (copies.forget if kept else copies.ask)(shared)
+    if not from_group:
+        _tell_group(book, entries, before, changes, kind)
+    return action
+
+
+def claim_row(posting: Posting, key: str) -> None:
+    """A recorded entry turned out to be this statement row. Know it when it comes again."""
+    Posting.objects.filter(pk=posting.pk, row_key="").update(row_key=key)
+
+
+@transaction.atomic
+def undo(book: Book, action_id: int, *, by: str) -> Action:
+    """Put back what an action changed. Undoing the same action again does nothing new."""
+    lock(book)
+    action = book.actions.filter(pk=action_id).first()
+    if action is None:
+        raise Problem("There is nothing to undo here.", code="not_found", status=404)
+    if action.undone_by:
+        return action.undone_by
+    versions = list(action.versions.select_related("entry").order_by("id"))
+    current = drafts_of([version.entry for version in versions])
+    changes = []
+    for version in versions:
+        now = current[version.entry_id]
+        after = Draft.from_json(version.after) if version.after else None
+        # An added entry can always go, even after an edit. Other changes must still be there.
+        if version.before is None:
+            if now:
+                changes.append(Change(version.entry, None))
+        elif (now and now.as_given()) == (after and after.as_given()):
+            before = Draft.from_json(version.before)
+            changes.append(Change(version.entry, before.with_row_keys_of(now)))
+        else:
+            message = "This entry was changed again. Undo the later change first."
+            raise Problem(message, code="changed_later", status=409)
+    action.undone_by = commit(book, changes, kind=Action.Kind.UNDO, by=by)
+    action.save(update_fields=["undone_by"])
+    # Undoing an undo brings the first action back, so that one can be undone again.
+    book.actions.filter(undone_by=action).update(undone_by=None)
+    return action.undone_by

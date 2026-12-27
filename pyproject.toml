@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "moneylamp"
+version = "0.1.0"
+description = "See where your money goes. Your agent does the logging."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "AGPL-3.0-only"
+dependencies = [
+  "django>=5.2.9,<5.3",
+  "django-allauth[headless,mfa]>=65.18,<66",
+  "django-ninja>=1.5,<2",
+  "gunicorn>=23,<24",
+  "psycopg[binary]>=3.2,<4",
+  "whitenoise>=6.9,<7",
+]
+
+[dependency-groups]
+dev = [
+  "pytest>=8",
+  "pytest-django>=4.11",
+  "pytest-xdist>=3.6",
+  "ruff>=0.14",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "moneylamp.settings_test"
+pythonpath = ["src", "tests"]
+testpaths = ["tests"]
+addopts = "--reuse-db"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "C4", "SIM", "UP", "PLC0415", "DJ"]

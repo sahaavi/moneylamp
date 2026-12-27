@@ -1,0 +1,196 @@
+"""A balance that was given for a day stays true, whatever is recorded later."""
+
+import random
+from datetime import date, timedelta
+
+import pytest
+
+
+@pytest.fixture
+def money(api):
+    start = {"as_of": "2026-10-01"}
+    api.post("accounts", {"name": "Chequing", "balance": "5000"} | start)
+    api.post("accounts", {"name": "Fund", "kind": "investment", "balance": "1000"} | start)
+    return api
+
+
+def account(api, name="Fund"):
+    return next(one for one in api.get("accounts")["accounts"] if one["name"] == name)
+
+
+def value(api, amount, day, name="Fund", **more):
+    path = f"accounts/{account(api, name)['id']}/balance"
+    return api.post(path, {"balance": amount, "date": day}, **more)
+
+
+def deposit(api, amount, day):
+    move = {"kind": "transfer", "account": "Chequing", "to_account": "Fund"}
+    return api.post("entries", move | {"amount": amount, "date": day})
+
+
+def fund(api):
+    now = account(api)
+    return now["balance"], now["put_in"], str(now["valued_on"])
+
+
+def test_an_investment_is_what_was_put_in_and_its_growth(money):
+    assert fund(money) == ("1000.00", "1000.00", "2026-10-01")
+    deposit(money, "500", "2026-11-10")
+    value(money, "1740", "2026-11-30")
+    assert fund(money) == ("1740.00", "1500.00", "2026-11-30")
+    deposit(money, "200", "2026-12-10")
+    assert fund(money) == ("1940.00", "1700.00", "2026-11-30")
+    rows = {
+        row["date"]: row for row in money.get(f"accounts/{account(money)['id']}/balances")["rows"]
+    }
+    assert rows["2026-11-29"] | {"date": ""} == {
+        "date": "",
+        "balance": "1500.00",
+        "put_in": "1500.00",
+    }
+    assert rows["2026-11-30"]["balance"] == "1740.00"
+    assert money.get("entries")["totals"] == {"income": "0.00", "spent": "0.00"}
+
+
+def test_a_deposit_recorded_after_the_value_is_not_counted_twice(money):
+    """The broker's statement comes first, the bank's a week later."""
+    value(money, "1740", "2026-11-30")
+    late = deposit(money, "500", "2026-11-10")
+    assert fund(money) == ("1740.00", "1500.00", "2026-11-30")
+    money.patch(f"entries/{late['id']}", {"amount": "600"})
+    assert fund(money) == ("1740.00", "1600.00", "2026-11-30")
+    money.patch(f"entries/{late['id']}", {"date": "2026-12-01"})
+    assert fund(money) == ("2340.00", "1600.00", "2026-11-30")
+    money.delete(f"entries/{late['id']}")
+    assert fund(money) == ("1740.00", "1000.00", "2026-11-30")
+
+
+def test_a_forgotten_purchase_makes_the_correction_smaller(money):
+    value(money, "4900", "2026-12-20", "Chequing")
+    spent = {"kind": "expense", "account": "Chequing", "amount": "100", "date": "2026-12-15"}
+    entry = money.post("entries", spent)
+    assert account(money, "Chequing")["balance"] == "4900.00"
+    correction = next(e for e in money.get("entries")["entries"] if e["kind"] == "correction")
+    assert correction["amount"] == "0.00"
+    money.post(f"actions/{entry['action']}/undo")
+    assert account(money, "Chequing")["balance"] == "4900.00"
+    # The balance of a past day has all of that day. Today's balance has what is there by now.
+    money.post("entries", spent | {"date": "2026-12-20"})
+    assert account(money, "Chequing")["balance"] == "4900.00"
+    value(money, "4500", "2026-12-26", "Chequing")
+    money.post("entries", spent | {"date": "2026-12-26"})
+    assert account(money, "Chequing")["balance"] == "4400.00"
+
+
+def test_a_value_can_be_confirmed_deleted_and_brought_back(money):
+    first = value(money, "1000", "2026-10-31")
+    assert fund(money) == ("1000.00", "1000.00", "2026-10-31")
+    assert value(money, "1000", "2026-10-31", status=400)["code"] == "nothing_to_do"
+    value(money, "1300", "2026-11-30")
+    first = money.delete(f"entries/{first['id']}")
+    deposit(money, "100", "2026-10-15")
+    assert fund(money) == ("1300.00", "1100.00", "2026-11-30")
+    money.post(f"actions/{first['action']}/undo")
+    rows = {
+        row["date"]: row for row in money.get(f"accounts/{account(money)['id']}/balances")["rows"]
+    }
+    assert (rows["2026-10-31"]["balance"], rows["2026-11-30"]["balance"]) == ("1000.00", "1300.00")
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_the_order_of_recording_never_matters(money, seed):
+    dice, start = random.Random(seed), date(2026, 10, 2)
+    days = [str(start + timedelta(days=number)) for number in dice.sample(range(80), 16)]
+    values = {day: f"{dice.randint(900, 3000)}.00" for day in days[:6]}
+    steps = [(value, amount, day) for day, amount in values.items()]
+    steps += [(deposit, str(dice.randint(10, 400)), day) for day in days[6:]]
+    dice.shuffle(steps)
+    actions = [step(money, amount, day)["action"] for step, amount, day in steps]
+    for action in dice.sample(actions, 4):
+        undone = money.post(f"actions/{action}/undo")
+        money.post(f"actions/{undone['action']}/undo")
+    rows = {
+        row["date"]: row for row in money.get(f"accounts/{account(money)['id']}/balances")["rows"]
+    }
+    assert {day: rows[day]["balance"] for day in values} == values
+
+
+def test_a_value_in_another_currency(money):
+    foreign = {"name": "US fund", "kind": "investment", "currency": "USD", "balance": "100"}
+    money.post("accounts", foreign | {"as_of": "2026-10-01", "rate": "1.40"})
+    value(money, "150", "2026-11-30", "US fund")
+    move = {"kind": "transfer", "account": "Chequing", "to_account": "US fund", "amount": "28"}
+    money.post("entries", move | {"to_amount": "20", "date": "2026-11-15"})
+    now = account(money, "US fund")
+    assert (now["balance"], now["put_in"], now["home_balance"]) == ("150.00", "120.00", "210.00")
+
+
+def history(api, name="Fund"):
+    rows = api.get(f"accounts/{account(api, name)['id']}/balances")["rows"]
+    return {row["date"]: row["balance"] for row in rows}
+
+
+def test_the_starting_balance_stays_true_too(money):
+    """What is recorded from before it only adds history."""
+    deposit(money, "300", "2026-10-20")
+    deposit(money, "500", "2026-09-28")
+    assert fund(money) == ("1300.00", "1300.00", "2026-10-01")
+    seen = history(money, "Chequing")
+    assert (seen["2026-09-28"], seen["2026-10-01"], seen["2026-10-20"]) == (
+        "5000.00",
+        "5000.00",
+        "4700.00",
+    )
+    worth = {row["date"]: row["net"] for row in money.get("worth")["rows"]}
+    assert worth == {
+        "2026-09-30": "6000.00",
+        "2026-10-31": "6000.00",
+        "2026-11-30": "6000.00",
+        "2026-12-26": "6000.00",
+    }
+
+
+def test_an_older_value_becomes_the_starting_balance(money):
+    done = value(money, "900", "2026-09-28")
+    assert fund(money) == ("1000.00", "900.00", "2026-10-01")
+    assert history(money)["2026-09-28"] == "900.00"
+    kinds = [entry["kind"] for entry in money.get("entries", account="Fund")["entries"]]
+    assert kinds == ["correction", "opening"]
+    money.post(f"actions/{done['action']}/undo")
+    assert fund(money) == ("1000.00", "1000.00", "2026-10-01")
+
+
+def test_the_first_value_is_the_starting_balance(money):
+    money.post("accounts", {"name": "Old plan", "kind": "investment"})
+    value(money, "5000", "2026-11-30", "Old plan")
+    now = account(money, "Old plan")
+    assert (now["balance"], now["put_in"]) == ("5000.00", "5000.00")
+    value(money, "5100", "2026-12-20", "Old plan")
+    now = account(money, "Old plan")
+    assert (now["balance"], now["put_in"]) == ("5100.00", "5000.00")
+    # A new one starts with nothing, and says so.
+    money.post("accounts", {"name": "New plan", "kind": "investment", "balance": "0"})
+    value(money, "10", "2026-12-26", "New plan")
+    assert account(money, "New plan")["put_in"] == "0.00"
+
+
+def test_what_is_still_to_come_does_not_count_yet(money):
+    deposit(money, "500", "2027-01-05")
+    path = f"accounts/{account(money, 'Fund')['id']}/balance"
+    money.post(path, {"balance": "1100", "date": "2027-01-10"}, status=400)
+    assert fund(money) == ("1000.00", "1000.00", "2026-10-01")
+
+
+def test_a_rate_that_went_away_blocks_nothing(money):
+    money.post("accounts", {"name": "US", "currency": "USD"})
+    path = f"accounts/{account(money, 'US')['id']}/balance"
+    assert money.post(path, {"balance": "7"}, status=400)["field"] == "rate"
+    nothing = money.post(path, {"balance": "0"})
+    money.post(f"actions/{nothing['action']}/undo")
+    spent = {"kind": "expense", "account": "US", "amount": "10", "date": "2026-09-01"}
+    first = money.post("entries", spent | {"home_amount": "14"})
+    value(money, "100", "2026-11-30", "US")
+    money.delete(f"entries/{first['id']}")
+    assert account(money, "US")["balance"] == "100.00"
+    money.post(path, {"balance": "120", "rate": "1.5"})
+    assert account(money, "US")["home_balance"] == "180.00"

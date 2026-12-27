@@ -1,0 +1,117 @@
+import json
+from datetime import UTC, datetime
+
+import pytest
+from django.core.cache import cache
+from django.test import Client
+
+from moneylamp.agents import connections as agents
+from moneylamp.book.setup import create_book
+from moneylamp.people.models import User
+
+
+@pytest.fixture
+def make_book(db):
+    """A made-up person with an empty book."""
+
+    def make(name="Robin", currency="CAD", time_zone="America/Vancouver"):
+        user = User.objects.create_user(f"{name.lower()}@example.com", "a made-up password")
+        return create_book(user, name=name, home_currency=currency, time_zone=time_zone)
+
+    return make
+
+
+@pytest.fixture
+def book(make_book):
+    return make_book()
+
+
+class Api:
+    """Talks to the API the way the web app does."""
+
+    def __init__(self, user=None):
+        self.client = Client()
+        if user:
+            self.client.force_login(user)
+
+    def _send(self, method, path, body, status):
+        data = {} if body is None else {"data": json.dumps(body)}
+        response = getattr(self.client, method)(
+            f"/api/{path}", content_type="application/json", **data
+        )
+        assert response.status_code == status, response.content
+        return response.json() if response.content else None
+
+    def get(self, path, status=200, **query):
+        response = self.client.get(f"/api/{path}", query)
+        assert response.status_code == status, response.content
+        return response.json()
+
+    def post(self, path, body=None, status=200):
+        return self._send("post", path, body, status)
+
+    def put(self, path, body=None, status=200):
+        return self._send("put", path, body, status)
+
+    def patch(self, path, body=None, status=200):
+        return self._send("patch", path, body, status)
+
+    def delete(self, path, status=200):
+        return self._send("delete", path, None, status)
+
+
+@pytest.fixture
+def api(book):
+    return Api(book.user)
+
+
+@pytest.fixture
+def make_api():
+    return Api
+
+
+@pytest.fixture(autouse=True)
+def forget_wrong_passwords():
+    """The count of wrong passwords lives in the cache, which tests would otherwise share."""
+    cache.clear()
+
+
+@pytest.fixture
+def freeze_day(monkeypatch):
+    """Pretend it is this day, at noon in Vancouver."""
+
+    def freeze(year, month, day):
+        now = datetime(year, month, day, 20, tzinfo=UTC)
+        monkeypatch.setattr("django.utils.timezone.now", lambda: now)
+
+    return freeze
+
+
+@pytest.fixture
+def make_agent(book):
+    """A connected agent. Call it with a tool name and arguments, the way Claude Code does."""
+
+    def make(mode="record", book=book, **options):
+        agent, token = agents.create(book, name="Claude", mode=mode, **options)
+
+        def call(tool, *, error=False, **arguments):
+            answer = send_mcp(
+                {"method": "tools/call", "params": {"name": tool, "arguments": arguments}}, token
+            )
+            result = answer.json()["result"]
+            assert result["isError"] == error, result
+            return json.loads(result["content"][0]["text"])
+
+        call.agent, call.token = agent, token
+        return call
+
+    return make
+
+
+def send_mcp(message, token="", **headers):
+    return Client().post(
+        "/mcp",
+        json.dumps({"jsonrpc": "2.0", "id": 1} | message),
+        content_type="application/json",
+        headers={"Authorization": f"Bearer {token}"} | headers,
+    )

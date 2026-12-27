@@ -1,0 +1,38 @@
+# docker compose up, then open http://localhost:8080
+name: moneylamp
+services:
+  app:
+    image: moneylamp:local
+    build: { context: ., dockerfile: docker/Dockerfile }
+    restart: unless-stopped
+    environment:
+      APP_URL: ${APP_URL:-http://localhost:8080}
+      TRUSTED_PROXY_COUNT: ${TRUSTED_PROXY_COUNT:-0}
+      POSTGRES_HOST: db
+      POSTGRES_PASSWORD: inside-this-compose-network-only
+    # Only this computer can reach the app. See README.md before you change this.
+    ports: ["127.0.0.1:${PORT:-8080}:8000"]
+    volumes: [app_data:/data]
+    depends_on:
+      db: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  db:
+    image: postgres:18@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: money
+      POSTGRES_USER: money
+      POSTGRES_PASSWORD: inside-this-compose-network-only
+    volumes: [db_data:/var/lib/postgresql]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U money -d money"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+volumes:
+  app_data:
+  db_data:

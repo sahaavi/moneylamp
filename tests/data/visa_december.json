@@ -1,0 +1,201 @@
+{
+ "account": "Visa",
+ "statement": {
+  "name": "visa-december.csv",
+  "from": "2026-12-01",
+  "to": "2026-12-23",
+  "opening": "240.00",
+  "closing": "2418.12"
+ },
+ "rows": [
+  {
+   "ref": "1",
+   "date": "2026-12-02",
+   "description": "GREENLEAF MARKET 118 VANCOUVER BC",
+   "amount": "48.72",
+   "kind": "expense",
+   "category": "Groceries"
+  },
+  {
+   "ref": "2",
+   "date": "2026-12-03",
+   "description": "TRANSIT COMPASS AUTOLOAD",
+   "amount": "40.00",
+   "kind": "expense",
+   "category": "Transport"
+  },
+  {
+   "ref": "3",
+   "date": "2026-12-03",
+   "description": "SPARROW COFFEE BAR VANCOUVER BC",
+   "amount": "4.75",
+   "kind": "expense",
+   "category": "Eating out"
+  },
+  {
+   "ref": "4",
+   "date": "2026-12-03",
+   "description": "SPARROW COFFEE BAR VANCOUVER BC",
+   "amount": "4.75",
+   "kind": "expense",
+   "category": "Eating out"
+  },
+  {
+   "ref": "5",
+   "date": "2026-12-06",
+   "description": "OAK STREET GROCER 77 VANCOUVER BC",
+   "amount": "64.20",
+   "kind": "expense",
+   "category": "Groceries"
+  },
+  {
+   "ref": "6",
+   "date": "2026-12-07",
+   "description": "VIDSTREAM.TV MONTHLY PLAN",
+   "amount": "17.36",
+   "kind": "expense",
+   "category": "Subscriptions"
+  },
+  {
+   "ref": "7",
+   "date": "2026-12-08",
+   "description": "RIDGE GAS 4402 BURNABY BC",
+   "amount": "52.47",
+   "kind": "expense",
+   "category": "Transport"
+  },
+  {
+   "ref": "8",
+   "date": "2026-12-09",
+   "description": "TIDAL CLOTHING CO",
+   "amount": "130.36",
+   "kind": "expense",
+   "category": "Clothes"
+  },
+  {
+   "ref": "9",
+   "date": "2026-12-10",
+   "description": "LUNA KITCHEN 0456",
+   "amount": "71.62",
+   "kind": "expense",
+   "category": "Eating out"
+  },
+  {
+   "ref": "10",
+   "date": "2026-12-11",
+   "description": "GREENLEAF MARKET 118 VANCOUVER BC",
+   "amount": "88.47",
+   "kind": "expense",
+   "category": "Groceries"
+  },
+  {
+   "ref": "11",
+   "date": "2026-12-12",
+   "description": "SQ *LMN 4471 VANCOUVER BC",
+   "amount": "37.37",
+   "kind": "expense",
+   "sure": false,
+   "question": "What is SQ *LMN 4471?"
+  },
+  {
+   "ref": "12",
+   "date": "2026-12-13",
+   "description": "CITYVIEW PROPERTY MGMT DEC RENT",
+   "amount": "1450.00",
+   "kind": "expense",
+   "category": "Rent or mortgage"
+  },
+  {
+   "ref": "13",
+   "date": "2026-12-14",
+   "description": "TIDAL CLOTHING CO CREDIT",
+   "amount": "45.37",
+   "kind": "refund",
+   "category": "Clothes"
+  },
+  {
+   "ref": "14",
+   "date": "2026-12-15",
+   "description": "PAYMENT - THANK YOU",
+   "amount": "240.00",
+   "kind": "transfer",
+   "from_account": "Chequing"
+  },
+  {
+   "ref": "15",
+   "date": "2026-12-16",
+   "description": "CEDAR INN SEATTLE WA 120.00 USD @ 1.3931",
+   "amount": "167.17",
+   "kind": "expense",
+   "original": {
+    "amount": "120.00",
+    "currency": "USD"
+   },
+   "category": "Travel"
+  },
+  {
+   "ref": "16",
+   "date": "2026-12-17",
+   "description": "OAK STREET GROCER 77 VANCOUVER BC",
+   "amount": "31.85",
+   "kind": "expense",
+   "category": "Groceries"
+  },
+  {
+   "ref": "17",
+   "date": "2026-12-18",
+   "description": "SPARROW COFFEE BAR VANCOUVER BC",
+   "amount": "5.62",
+   "kind": "expense",
+   "category": "Eating out"
+  },
+  {
+   "ref": "18",
+   "date": "2026-12-18",
+   "description": "TRANSIT COMPASS AUTOLOAD",
+   "amount": "40.00",
+   "kind": "expense",
+   "category": "Transport"
+  },
+  {
+   "ref": "19",
+   "date": "2026-12-19",
+   "description": "LUNA KITCHEN 0456",
+   "amount": "45.97",
+   "kind": "expense",
+   "category": "Eating out"
+  },
+  {
+   "ref": "20",
+   "date": "2026-12-20",
+   "description": "TIDAL CLOTHING CO",
+   "amount": "83.77",
+   "kind": "expense",
+   "category": "Clothes"
+  },
+  {
+   "ref": "21",
+   "date": "2026-12-21",
+   "description": "NOODLE HOUSE RICHMOND BC",
+   "amount": "28.77",
+   "kind": "expense",
+   "category": "Eating out"
+  },
+  {
+   "ref": "22",
+   "date": "2026-12-22",
+   "description": "RIDGE GAS 4402 BURNABY BC",
+   "amount": "50.27",
+   "kind": "expense",
+   "category": "Transport"
+  },
+  {
+   "ref": "23",
+   "date": "2026-12-23",
+   "description": "GREENLEAF MARKET 118 VANCOUVER BC",
+   "amount": "23.95",
+   "kind": "expense",
+   "status": "pending"
+  }
+ ]
+}
