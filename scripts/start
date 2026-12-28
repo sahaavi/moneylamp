@@ -5,8 +5,8 @@
     scripts/start 12               take issue 12: a branch and a draft pull request
     scripts/start 12 --continue    go on with issue 12 where somebody else stopped
 
-It also turns on the checks before each commit and push. The name of the branch is the claim: GitHub
-takes `issue-12` only once, so two agents can never both have it.
+It also turns on the checks before each commit and push. The claim is a push: GitHub takes only one
+that starts at the same point, so two agents can never both have an issue.
 """
 
 import json
@@ -19,7 +19,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from uuid import uuid4
 
-HOOKS = "scripts/hooks"
+MAINTAINER = "sahaavi"
+CHECKS = ("scripts/hooks/pre-commit", "scripts/hooks/pre-push", "scripts/private-check")
 LEFT_ALONE = 24 * 60 * 60  # seconds without a push, after which somebody else may go on
 FROM_GITHUB = {"dependencies", "github_actions", "javascript", "python", "docker"}
 
@@ -63,10 +64,25 @@ def last_push(branch: str) -> int:
 
 
 def turn_checks_on() -> list[str]:
-    now = git("config", "core.hooksPath")
-    if not now:
-        git("config", "core.hooksPath", HOOKS)
-    return [] if now in ("", HOOKS) else [f"Your git uses the hooks in {now}, not {HOOKS}"]
+    """Copies the checks out of main. Taken from a branch, git would run what a stranger wrote."""
+    if place := git("config", "core.hooksPath"):
+        return [f"The checks are off: your git uses the hooks in {place}"]
+    folder = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "hooks"
+    folder.mkdir(exist_ok=True)
+    for name in CHECKS:
+        wanted = run("git", "show", f"origin/main:{name}")
+        if wanted.returncode:
+            return [f"The checks are off: main on GitHub has no {name}"]
+        hook = folder / Path(name).name
+        there = hook.read_text() if hook.exists() else ""
+        if there and "private-check" not in there:
+            return [f"The checks are off: {hook} is your own. Let it call scripts/private-check"]
+        if there != wanted.stdout:
+            new = hook.with_suffix(f".{os.getpid()}")
+            new.write_text(wanted.stdout)
+            new.chmod(0o755)
+            new.replace(hook)
+    return []
 
 
 def folders() -> list[str]:
@@ -105,8 +121,12 @@ def pulls_in_progress(pulls: list[dict]) -> tuple[list[str], list[str]]:
     return drafts, waiting
 
 
+def own_title(issue: dict) -> str:
+    return issue["title"] if issue["author"]["login"] == MAINTAINER else ""
+
+
 def show_issues(issues: list[dict]) -> None:
-    """Shows a title only once the maintainer said yes: until then it is a stranger's text."""
+    """Shows only titles of the maintainer. A stranger can change theirs at any time."""
     taken = set(re.findall(r"origin/issue-(\d+)$", git("branch", "-r"), re.MULTILINE))
     ready, waiting, new = [], [], []
     for issue in sorted(issues, key=lambda i: (not i["milestone"], i["number"])):
@@ -115,7 +135,7 @@ def show_issues(issues: list[dict]) -> None:
         if "ready" in labels:
             plan = f" ({issue['milestone']['title']})" if issue["milestone"] else ""
             if str(issue["number"]) not in taken:
-                ready.append(f"{number} {issue['title']}{plan}")
+                ready.append(f"{number} {own_title(issue) or 'from outside'}{plan}")
         else:
             (waiting if "needs decision" in labels else new).append(number)
     show("Waiting for a decision of the maintainer", [", ".join(waiting)] if waiting else [])
@@ -155,19 +175,22 @@ def private_folder() -> list[str]:
     listed = words.read_text().splitlines() if words.is_file() else []
     if not any(line.strip() and not line.startswith("#") for line in listed):
         lines.append(f"{words} is empty, so real names are not caught")
+    inbox = folder / "inbox.md"
+    if inbox.is_file() and inbox.read_text().partition("\n## New")[2].strip():
+        lines.append(f"{inbox} has notes that nobody has worked on")
     return lines
 
 
 def overview() -> int:
-    notes = turn_checks_on()
     asked = {
         "pulls": "pr list --json number,title,isDraft,headRefName,isCrossRepository --limit 50",
-        "issues": "issue list --json number,title,labels,milestone --limit 200",
+        "issues": "issue list --json number,title,labels,milestone,author --limit 200",
         "labels": "label list --json name --limit 100",
     }
     with ThreadPoolExecutor() as pool:
         fetched = pool.submit(run, "git", "fetch", "--quiet", "--prune", "origin")
         answers = {name: pool.submit(github, *words.split()) for name, words in asked.items()}
+    notes = turn_checks_on()
     if fetched.result().returncode:
         notes.append("GitHub did not answer git, so this may be old")
     show("On this computer", folders())
@@ -204,60 +227,93 @@ def open_draft(number: str, branch: str, title: str) -> None:
         print("Open the draft pull request yourself: gh pr create --draft", done.stderr, sep="\n")
 
 
+def here() -> list[str]:
+    """What `git switch` needs to come back to this point."""
+    branch = git("branch", "--show-current")
+    return [branch] if branch else ["--detach", git("rev-parse", "HEAD")]
+
+
+def claim(message: str, branch: str):
+    """A commit that nobody else can have, without files, and a push that works for only one."""
+    words = ["--allow-empty", "--only", "-m", f"{message}\n\nClaim {uuid4().hex[:8]}"]
+    done = run("git", "commit", "-q", *words)
+    if done.returncode:
+        return done
+    done = run("git", "push", "-q", "-u", "origin", branch)
+    if done.returncode:
+        git("reset", "-q", "--soft", "HEAD^")
+    return done
+
+
 def take(number: str) -> int:
-    branch, before = f"issue-{number}", git("branch", "--show-current")
-    before = [before] if before else ["--detach", git("rev-parse", "HEAD")]
+    branch, before = f"issue-{number}", here()
     if git("rev-parse", "-q", "--verify", f"origin/{branch}"):
         return taken(number, branch)
-    issue = github("issue", "view", number, "--json", "title,state,labels")
+    if git("remote", "get-url", "upstream"):
+        return stop(
+            "This is your own copy of the project, so a claim here keeps nobody away.",
+            f'Write "I take this" in issue {number}, then: git switch -c {branch} upstream/main',
+        )
+    issue = github("issue", "view", number, "--json", "title,state,labels,author")
     if issue is None:
         return stop(f"GitHub does not show issue {number}. Is the number right, and gh signed in?")
     if issue["state"] != "OPEN" or "ready" not in {label["name"] for label in issue["labels"]}:
         return stop(f"Issue {number} is not open with the label `ready`. See docs/maintaining.md")
     if (made := run("git", "switch", "-q", "-c", branch, "origin/main")).returncode:
         return stop(made.stderr)
-    message = f"chore: take issue {number}\n\nClaim {uuid4().hex[:8]}"
-    pushed = run("git", "commit", "-q", "--allow-empty", "-m", message)
-    if pushed.returncode == 0:
-        pushed = run("git", "push", "-q", "-u", "origin", branch)
+    pushed = claim(f"chore: take issue {number}", branch)
     if pushed.returncode:
         git("switch", "-q", *before)
         git("branch", "-q", "-D", branch)
         there = git("ls-remote", "origin", f"refs/heads/{branch}")
         return taken(number, branch) if there else stop("Could not take it:", pushed.stderr)
     print(f"Issue {number} is yours, on the branch {branch}.")
-    open_draft(number, branch, issue["title"])
-    print("Keep 'Where it stands' in it up to date, and push after every step.")
+    open_draft(number, branch, own_title(issue) or f"Issue {number}")
+    print("Write your plan under 'Where it stands' in it now: your session can end at any moment.")
+    print("Then the test that fails, and push it (wip: ...). From then on, push after every step.")
     return 0
 
 
 def go_on(number: str) -> int:
-    branch = f"issue-{number}"
+    branch, before = f"issue-{number}", here()
     if not git("rev-parse", "-q", "--verify", f"origin/{branch}"):
         return stop(f"Nobody has started issue {number}. Take it with: scripts/start {number}")
     done = run("git", "switch", "-q", branch)
     if done.returncode == 0:
         done = run("git", "merge", "-q", "--ff-only", f"origin/{branch}")
     if done.returncode:
-        return stop(f"Cannot open {branch} here:", done.stderr)
+        only_here = git("log", "--format=  %h %s", f"origin/{branch}..{branch}")
+        git("switch", "-q", *before)
+        return stop(f"Cannot go on with {branch} here:", done.stderr.strip(), only_here)
+    if (pushed := claim(f"chore: go on with issue {number}", branch)).returncode:
+        git("switch", "-q", *before)
+        return stop("Somebody else went on with it, or GitHub did not answer:", pushed.stderr)
     print(f"You are on {branch}. Read 'Where it stands' in its pull request: gh pr view")
     print(git("log", "--oneline", "origin/main..HEAD"))
+    if files := not_committed():
+        print(
+            f"{many(files, 'file')} here not committed, from the session before you, and only here."
+        )
+        print("Read them (git status, git diff). Then commit and push them before you go on.")
     return 0
 
 
 def main(asked: list[str]) -> int:
     os.chdir(git("rev-parse", "--show-toplevel"))
-    numbers = [word for word in asked if word.isdigit()]
+    numbers = [str(int(word)) for word in asked if word.isdecimal()]
     if not numbers:
         return overview()
-    turn_checks_on()
-    if files := not_committed():
+    goes_on = "--continue" in asked
+    same_folder = goes_on and git("branch", "--show-current") == f"issue-{numbers[0]}"
+    if (files := not_committed()) and not same_folder:
         return stop(
             f"{many(files, 'file')} here not committed. Commit first, or use a folder of your own:",
             "git worktree add --detach ../moneylamp-2 origin/main",
         )
     run("git", "fetch", "--quiet", "--prune", "origin")
-    return (go_on if "--continue" in asked else take)(numbers[0])
+    for warning in turn_checks_on():
+        print(warning)
+    return (go_on if goes_on else take)(numbers[0])
 
 
 if __name__ == "__main__":
