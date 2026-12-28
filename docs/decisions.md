@@ -29,4 +29,5 @@ What concerns one issue only stays in that issue.
 | Release notes are on the GitHub release. No changelog file | The pull requests already say it. A second list would fall behind | 2026-12-27 |
 | People get the branch `release`, not `main` | `git pull` must never bring something unfinished to real money | 2026-12-27 |
 | Questions are issues. No discussions yet | One inbox is enough for one maintainer | 2026-12-27 |
+| A new script, check or rule only for what does serious harm, or went wrong more than once | Each one must be read and kept working. The first version of this way to work had too many | 2026-12-28 |
 | Agents work with the maintainer's account, and ask before they merge | Simple to run. The rules in [maintaining](maintaining.md#who-may-do-what) hold them back, not GitHub | 2026-12-27 |

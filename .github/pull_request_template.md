@@ -9,9 +9,8 @@
 **How I checked it:** <!-- What you did and what you saw. For a page: a picture, on desktop and phone width. -->
 
 
-**Where it stands:** <!-- While it is a draft. Update it after each step, so that somebody else could go on from here. -->
-- Done:
-- Next:
+**Where it stands:** <!-- While it is a draft, so that somebody else could go on. The commits say what is done. Not for a small fix. -->
+- Plan:
 - Good to know:
 
 - [ ] `scripts/check` passes, and `scripts/journeys` if a page changed
