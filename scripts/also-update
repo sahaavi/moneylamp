@@ -35,16 +35,15 @@ def git(*words: str) -> str:
 
 
 def start_of_branch() -> str:
-    for main in ("upstream/main", "origin/main"):
-        if commit := git("merge-base", "HEAD", main).strip():
-            return commit
-    return ""
+    """Where this branch left main. One of the two can be old: then the other one is nearer."""
+    asked = (git("merge-base", "HEAD", main).strip() for main in ("upstream/main", "origin/main"))
+    return max(filter(None, asked), key=lambda c: int(git("rev-list", "--count", c)), default="")
 
 
 def touches(name: str, line: str, start: str, new: set[str]) -> bool:
     if not line or name in new:
         return True
-    changed = git("diff", "--unified=0", start, "--", name).splitlines()
+    changed = git("diff", "--unified=0", "--no-renames", start, "--", name).splitlines()
     return any(re.search(line, c[1:]) for c in changed if re.match(r"[+-](?![+-]{2} )", c))
 
 
@@ -55,7 +54,7 @@ def main() -> int:
         print("Cannot compare: origin/main is missing. Run: git fetch origin main")
         return bool(os.environ.get("CI"))
     new = set(git("ls-files", "--others", "--exclude-standard").splitlines())
-    changed = new | set(git("diff", "--name-only", start).splitlines())
+    changed = new | set(git("diff", "--name-only", "--no-renames", start).splitlines())
     messages = git("log", "--format=%B", f"{start}..HEAD")
     reasons = set(re.findall(r"^No update: (\S+) - (?!.*\.\.\.$)\S.{4,}", messages, re.M))
     missed = {}

@@ -106,3 +106,23 @@ def test_without_main_it_says_so_and_never_passes_unseen_on_github(project):
     assert here.returncode == 0
     assert "origin/main" in here.stdout
     assert github.returncode == 1
+
+
+def test_a_file_that_got_another_name_counts_as_changed(project):
+    write(project, "src/moneylamp/agents/connections.py", "def connect():\n    return 1\n" * 9)
+    write(project, "SECURITY.md", "what an agent can reach")
+    git(project, "add", ".")
+    git(project, "commit", "-q", "-m", "more")
+    git(project, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(project, "mv", "src/moneylamp/agents/connections.py", "src/moneylamp/agents/links.py")
+    git(project, "commit", "-q", "-m", "another name")
+    assert "SECURITY.md" in check(project).stdout
+
+
+def test_an_old_copy_of_main_does_not_make_the_work_of_others_yours(project):
+    git(project, "update-ref", "refs/remotes/upstream/main", "HEAD")
+    write(project, PAGE, "<Page changed by=somebody />")
+    git(project, "commit", "-qam", "somebody else")
+    git(project, "update-ref", "refs/remotes/origin/main", "HEAD")
+    write(project, "note.md", "mine")
+    assert check(project).returncode == 0
