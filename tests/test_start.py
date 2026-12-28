@@ -17,7 +17,6 @@ case "$1 $2" in
   "pr list") cat "$GH_ANSWERS/prs.json" ;;
   "issue list") cat "$GH_ANSWERS/issues.json" ;;
   "issue view") cat "$GH_ANSWERS/issue-$3.json" ;;
-  "label list") cat "$GH_ANSWERS/labels.json" ;;
   "pr create") echo "$*" >> "$GH_ANSWERS/asked.txt"; cat >> "$GH_ANSWERS/asked.txt" ;;
   *) exit 1 ;;
 esac
@@ -99,7 +98,6 @@ def desks(tmp_path):
         both.append(desk)
     both[0].answer("prs.json", [])
     both[0].answer("issues.json", [])
-    both[0].answer("labels.json", [])
     both[0].answer("issue-12.json", issue(12, "bug", "ready", title="Undo an added account"))
     return both
 
@@ -223,21 +221,6 @@ def test_another_agent_continues_where_the_first_one_stopped(desks):
     assert desks[1].git("branch", "--show-current") == "issue-12"
 
 
-def test_only_one_agent_goes_on(desks, tmp_path):
-    """The third one has not seen that the second one went on. GitHub refuses it."""
-    desks[0].start("12")
-    third = Desk(tmp_path / "third", desks[1].answers)
-    shutil.copytree(desks[1].folder, third.folder)
-    third.git("fetch", "-q")
-    third.git("branch", "-q", "issue-12", "origin/issue-12")
-    assert desks[1].start("12", "--continue")[0] == 0
-    third.git("config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
-    code, shown = third.start("12", "--continue")
-    assert code == 1
-    assert "somebody else" in shown.lower()
-    assert third.git("branch", "--show-current") == "main"
-
-
 def test_going_on_where_both_sides_have_work_changes_nothing(desks):
     desks[0].start("12")
     desks[1].start("12", "--continue")
@@ -263,7 +246,7 @@ def test_going_on_in_the_folder_that_a_session_left(desks):
     assert "1 file" in shown
     assert "commit and push" in shown
     assert (desks[0].folder / "half.md").read_text() == "half done"
-    assert "half.md" in desks[0].git("status", "--short"), "not part of the claim without a look"
+    assert "half.md" in desks[0].git("status", "--short"), "not committed without a look"
 
 
 def test_it_never_leaves_work_behind(desks):
@@ -321,13 +304,6 @@ def test_old_work_may_be_taken_over(desks):
     lines = {line.split()[0]: line for line in shown.splitlines() if "#2" in line}
     assert "may be taken over" in lines["issue-7"]
     assert "may be taken over" not in lines["issue-8"]
-
-
-def test_labels_on_github_that_the_guide_does_not_know(desks):
-    desks[0].answer("labels.json", [{"name": "bug"}, {"name": "surprise"}])
-    _, shown = desks[0].start()
-    assert "surprise" in shown
-    assert "ready" in shown
 
 
 def test_it_works_without_github(desks):

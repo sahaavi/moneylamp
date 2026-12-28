@@ -1,9 +1,9 @@
 #!/bin/sh
-# Everything that must pass before a commit. Needs the test database from AGENTS.md.
+# Everything that must pass before a pull request is ready. Needs the test database from AGENTS.md.
 # Two lanes side by side: the app and the web pages. More at once is slower, not faster.
 cd "$(dirname "$0")/.." || exit 1
 export DJANGO_SETTINGS_MODULE=moneylamp.settings_test
-tools="scripts/start scripts/private-check scripts/also-update"
+tools="scripts/start scripts/private-check"
 step() {
   name=$1; shift
   if out=$("$@" 2>&1); then echo "ok    $name"; else echo "FAIL  $name"; echo "$out" | tail -40; fail=1; fi
@@ -12,7 +12,6 @@ app() {
   fail=0
   step "no prints"   sh -c '! grep -rnE "^\s*(print|breakpoint)\(|console\.log" src web/src'
   step "private"     scripts/private-check
-  step "also update" scripts/also-update
   step "lint"        uv run ruff check src tests $tools
   step "format"      uv run ruff format --check src tests $tools
   step "starts"      uv run python manage.py check

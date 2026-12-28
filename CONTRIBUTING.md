@@ -1,12 +1,12 @@
 # Contributing
 
-Thank you. This is for people and for coding agents. You can help without code too: say what is unclear, or try to
-repeat a problem somebody reported.
+Thank you. This is for people and for coding agents. Saying what is unclear, or repeating a problem somebody reported,
+helps too.
 
 - [Tell us something](#tell-us-something)
 - [Get ready](#get-ready)
 - [Make a change](#make-a-change)
-- [Stop, hand over, take over](#stop-hand-over-take-over)
+- [Hand over, take over](#hand-over-take-over)
 - [Licence](#licence)
 
 **Never** add a real statement, export, name or key, also not in an issue or a picture. `sample_data` fills an app with
@@ -18,8 +18,7 @@ A bug, an idea or a question is an [issue](https://github.com/sahaavi/moneylamp/
 [not](SECURITY.md). Look for the same one first, also in the closed ones. Some things are
 [not planned](README.md#what-it-does-not-do), and [the decisions](docs/decisions.md) say why.
 
-`ready` on an issue means: clear and agreed, take it. `needs decision` waits for the maintainer. A milestone means it is
-planned for that version. For anything bigger than a small fix, wait for `ready`, so nobody builds something that will not
+For anything bigger than a small fix, wait until the issue has the label `ready`, so nobody builds something that will not
 fit.
 
 ## Get ready
@@ -36,36 +35,40 @@ Do you also use Moneylamp yourself? Then give the copy you work on
 
 ## Make a change
 
-One problem, one branch, one pull request.
+One problem, one branch, one pull request. The maintainer merges.
 
-1. **Take the issue.** `scripts/start 12` makes the branch `issue-12` and a draft pull request, so everybody sees that it is
-   taken. Somebody has it already? It says so. From a fork, write "I take this" in the issue instead. A small fix without an
-   issue needs only a branch. Write your plan under "Where it stands" in the draft before you begin.
-2. **Look for a clash.** `gh pr diff NUMBER --name-only` shows what another open pull request changes. Never two at the same
-   time on database migrations, on `ledger.py` or on the same page. One folder for each agent: `git worktree add`.
-3. **Write the test first**, see it fail, and push it (`wip: ...`). Then make it pass.
-4. **Change what belongs to it.** `scripts/also-update` holds the list and says what you missed. Nothing to change there?
-   Say why in a commit message: `No update: web/e2e - the page looks the same`.
-5. **Commit and push after every step** that works, also when it is only half of the whole. Everything becomes one commit in
-   the end. Run `scripts/check` before each commit, and `scripts/journeys` when a page changed. Only a `wip:` commit may
-   fail them. What looks for private data runs by itself and always counts.
-6. **Found something else?** Small and in the way: fix it here. Otherwise it is a new issue, and you go on.
-7. **Let somebody look who did not write it:** a person, or one agent with a fresh start. Once, at the end.
-8. **Finish the pull request.** The title is `fix: ...` or `feat: ...` in words a user understands, because it becomes the
-   commit and the release note. Say what a person can do now that they could not before. Add a picture when a page changed.
-   Then `gh pr ready`. The maintainer merges.
+**A small fix**, such as a wording or a few clear lines: a branch, the change, a pull request. That is all.
 
-## Stop, hand over, take over
+**Anything bigger:**
 
-Whoever goes on after you sees only what is on GitHub. So before you stop, and after every step:
+1. **Take the issue:** `scripts/start 12` makes a branch and a draft pull request. From a fork, write "I take this" in the
+   issue instead.
+2. **Write a short plan** in the draft, under "Where it stands".
+3. **Test first:** see it fail, then make it pass. While you work, run only the tests of what you change.
+4. **Push what works, as soon as it works.** Everything becomes one commit in the end.
+5. **Change what belongs to it:**
+   - an agent tool: `tests/agent_set/cases.py`
+   - who gets in, or what an agent can reach: `SECURITY.md`
+   - backups, `compose.yaml` or `docker/`: `docs/install.md`
+   - a page: `web/e2e`, and for the first page also `docs/pictures`
+   - what the app holds: `ARCHITECTURE.md`
+   - a limit, or a choice that lasts: `docs/decisions.md`
+6. **At the end,** run `scripts/check`, and `scripts/journeys` when a page changed.
+7. **Money, sign-in, the database or privacy?** Then somebody who did not write it looks at it: a person, or one agent with
+   a fresh start.
+8. **Finish:** the title becomes the commit and the release note, so `fix: ...` or `feat: ...` in words a user understands.
+   Add a picture when a page changed. Then `gh pr ready`.
 
-1. Commit and push, half done or not (`wip: ...`).
-2. Bring "Where it stands" in the pull request up to date: what is done, what is next, and what you tried that did not work.
+Found something else? Unless it is in your way, it is a new issue. Several agents at once: one folder each
+(`git worktree add`), and never two on database migrations, on `ledger.py` or on the same page.
 
-Work may stop without a warning. `scripts/start` shows files that were not committed, commits that were not pushed, and
-drafts without a push for a day. **Such a draft may be taken over:** `scripts/start 12 --continue`. Go on from there, never
-start again from zero. Less than a day? Only when you know that its session is over. In the folder where it stopped, that
-also works with files that were not committed: read them first, then push them.
+## Hand over, take over
+
+Work can stop without a warning, and whoever goes on sees only what is on GitHub. The commits say what is done. "Where it
+stands" says what is next and what did not work. Update it when the plan changes and when you stop.
+
+A draft without a push for a day may be taken over: `scripts/start 12 --continue`. Sooner only when you know that its
+session is over. Go on from what is there. Files that were not committed: read them, then push them.
 
 ## Licence
 

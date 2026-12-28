@@ -5,8 +5,8 @@
     scripts/start 12               take issue 12: a branch and a draft pull request
     scripts/start 12 --continue    go on with issue 12 where somebody else stopped
 
-It also turns on the checks before each commit and push. The claim is a push: GitHub takes only one
-that starts at the same point, so two agents can never both have an issue.
+It also turns on the checks before each commit and push. The name of the branch is the claim: GitHub
+takes `issue-12` only once, so two agents cannot both take it.
 """
 
 import json
@@ -22,7 +22,6 @@ from uuid import uuid4
 MAINTAINER = "sahaavi"
 CHECKS = ("scripts/hooks/pre-commit", "scripts/hooks/pre-push", "scripts/private-check")
 LEFT_ALONE = 24 * 60 * 60  # seconds without a push, after which somebody else may go on
-FROM_GITHUB = {"dependencies", "github_actions", "javascript", "python", "docker"}
 
 
 def run(*words: str, folder: str | None = None, text: str | None = None):
@@ -143,8 +142,8 @@ def show_issues(issues: list[dict]) -> None:
     show("Ready. Take one with: scripts/start NUMBER", ready)
 
 
-def differences(pulls: list[dict], labels: list[dict]) -> list[str]:
-    """What is not code gets out of step too."""
+def left_behind(pulls: list[dict]) -> list[str]:
+    """What nobody has released or finished."""
     lines = []
     tag = git("describe", "--tags", "--abbrev=0", "origin/main")
     release = git("rev-parse", "-q", "--verify", "origin/release")
@@ -157,12 +156,6 @@ def differences(pulls: list[dict], labels: list[dict]) -> list[str]:
     listed = git("branch", "-r", "--list", "origin/*", "--format=%(refname:short)").splitlines()
     if left := [name.removeprefix("origin/") for name in listed if name not in known]:
         lines.append(f"Branches without an open pull request: {', '.join(left)}")
-    guide = re.findall(r"^\| `([\w ]+)` \|", Path("docs/maintaining.md").read_text(), re.MULTILINE)
-    there = {label["name"] for label in labels}
-    if missing := set(guide) - there:
-        lines.append(f"Labels missing on GitHub: {', '.join(sorted(missing))}")
-    if extra := there - set(guide) - FROM_GITHUB:
-        lines.append(f"Labels the guide does not know: {', '.join(sorted(extra))}")
     return lines
 
 
@@ -185,7 +178,6 @@ def overview() -> int:
     asked = {
         "pulls": "pr list --json number,title,isDraft,headRefName,isCrossRepository --limit 50",
         "issues": "issue list --json number,title,labels,milestone,author --limit 200",
-        "labels": "label list --json name --limit 100",
     }
     with ThreadPoolExecutor() as pool:
         fetched = pool.submit(run, "git", "fetch", "--quiet", "--prune", "origin")
@@ -194,15 +186,15 @@ def overview() -> int:
     if fetched.result().returncode:
         notes.append("GitHub did not answer git, so this may be old")
     show("On this computer", folders())
-    pulls, issues, labels = (answers[name].result() for name in asked)
-    if pulls is None or issues is None or labels is None:
+    pulls, issues = (answers[name].result() for name in asked)
+    if pulls is None or issues is None:
         notes.append("GitHub did not answer gh, so issues and pull requests are missing here")
     else:
         drafts, waiting = pulls_in_progress(pulls)
         show("In progress. To go on with the branch issue-12: scripts/start 12 --continue", drafts)
         show("Waiting for the maintainer", waiting)
         show_issues(issues)
-        notes += differences(pulls, labels)
+        notes += left_behind(pulls)
     show("Good to know", notes)
     show("Private", private_folder())
     return 0
@@ -233,18 +225,6 @@ def here() -> list[str]:
     return [branch] if branch else ["--detach", git("rev-parse", "HEAD")]
 
 
-def claim(message: str, branch: str):
-    """A commit that nobody else can have, without files, and a push that works for only one."""
-    words = ["--allow-empty", "--only", "-m", f"{message}\n\nClaim {uuid4().hex[:8]}"]
-    done = run("git", "commit", "-q", *words)
-    if done.returncode:
-        return done
-    done = run("git", "push", "-q", "-u", "origin", branch)
-    if done.returncode:
-        git("reset", "-q", "--soft", "HEAD^")
-    return done
-
-
 def take(number: str) -> int:
     branch, before = f"issue-{number}", here()
     if git("rev-parse", "-q", "--verify", f"origin/{branch}"):
@@ -261,7 +241,10 @@ def take(number: str) -> int:
         return stop(f"Issue {number} is not open with the label `ready`. See docs/maintaining.md")
     if (made := run("git", "switch", "-q", "-c", branch, "origin/main")).returncode:
         return stop(made.stderr)
-    pushed = claim(f"chore: take issue {number}", branch)
+    message = f"chore: take issue {number}\n\nClaim {uuid4().hex[:8]}"
+    pushed = run("git", "commit", "-q", "--allow-empty", "-m", message)
+    if pushed.returncode == 0:
+        pushed = run("git", "push", "-q", "-u", "origin", branch)
     if pushed.returncode:
         git("switch", "-q", *before)
         git("branch", "-q", "-D", branch)
@@ -269,8 +252,10 @@ def take(number: str) -> int:
         return taken(number, branch) if there else stop("Could not take it:", pushed.stderr)
     print(f"Issue {number} is yours, on the branch {branch}.")
     open_draft(number, branch, own_title(issue) or f"Issue {number}")
-    print("Write your plan under 'Where it stands' in it now: your session can end at any moment.")
-    print("Then the test that fails, and push it (wip: ...). From then on, push after every step.")
+    print(
+        "Write your plan under 'Where it stands' in it now, and push what works as soon as it does."
+    )
+    print("Your session can end at any moment, and then nobody sees what is only here.")
     return 0
 
 
@@ -285,15 +270,10 @@ def go_on(number: str) -> int:
         only_here = git("log", "--format=  %h %s", f"origin/{branch}..{branch}")
         git("switch", "-q", *before)
         return stop(f"Cannot go on with {branch} here:", done.stderr.strip(), only_here)
-    if (pushed := claim(f"chore: go on with issue {number}", branch)).returncode:
-        git("switch", "-q", *before)
-        return stop("Somebody else went on with it, or GitHub did not answer:", pushed.stderr)
     print(f"You are on {branch}. Read 'Where it stands' in its pull request: gh pr view")
     print(git("log", "--oneline", "origin/main..HEAD"))
     if files := not_committed():
-        print(
-            f"{many(files, 'file')} here not committed, from the session before you, and only here."
-        )
+        print(f"{many(files, 'file')} here not committed, from the session before you.")
         print("Read them (git status, git diff). Then commit and push them before you go on.")
     return 0
 
