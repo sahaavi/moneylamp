@@ -137,6 +137,7 @@ def test_a_push_is_stopped_by_an_older_commit_or_a_message(project, tmp_path):
     result = git(project, "push", "origin", "main")
     assert result.returncode == 1
     assert "message" in result.stdout + result.stderr
+    assert check(project, "--outgoing", text="").returncode == 1, "also by hand, without a push"
 
 
 def test_people_who_wrote_a_commit_may_be_named(project, tmp_path):

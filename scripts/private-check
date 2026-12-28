@@ -122,7 +122,8 @@ def staged() -> list[str]:
 
 
 def outgoing() -> list[str]:
-    tips = ["HEAD"] if sys.stdin.isatty() else [line.split()[1] for line in sys.stdin]
+    pushed = [] if sys.stdin.isatty() else [line.split()[1] for line in sys.stdin]
+    tips = pushed or ["HEAD"]  # by hand there is no push to read
     tips = [tip for tip in tips if set(tip) != {"0"}]  # only zeros: a branch is deleted
     bad = []
     for commit in git("rev-list", *tips, "--not", "--remotes").decode().split() if tips else []:
