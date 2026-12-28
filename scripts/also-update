@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""When one thing changes, what belongs to it changes too. This is the map, and the check.
+
+    scripts/also-update        compares this branch, with what is not committed yet, to main
+
+Versions, settings, links and commands in the documents have tests of their own: tests/test_docs.py.
+"""
+
+import os
+import re
+import subprocess
+import sys
+from fnmatch import fnmatch
+
+# When this file changes (and, if given, a line like this) | update this too | because
+MAP = [
+    ("src/moneylamp/agents/tools.py", r'"\w+": Tool\(', "tests/agent_set/cases.py",
+     "a real agent must be able to use the tool"),
+    ("src/moneylamp/agents/connections.py", "", "SECURITY.md", "it says what an agent can reach"),
+    ("src/moneylamp/people/*.py", "", "SECURITY.md", "it says who can get in"),
+    ("src/moneylamp/*/models.py", r"^class ", "ARCHITECTURE.md", "it explains what the app holds"),
+    ("src/moneylamp/backup.py", "", "docs/install.md", "people restore word for word from it"),
+    ("compose.yaml", "", "docs/install.md", "people install word for word from it"),
+    ("docker/*", "", "docs/install.md", "people install word for word from it"),
+    ("web/src/pages/*.tsx", "", "web/e2e", "the journeys walk through every page"),
+    ("web/src/pages/home.tsx", "", "docs/pictures", "the README shows this page"),
+    ("tests/test_limits.py", r"MAX_", "docs/decisions.md", "a limit is a decision"),
+    (".github/workflows/checks.yml", r"^  [\w-]+:$", "docs/maintaining.md",
+     "GitHub waits for these jobs by name"),
+]  # fmt: skip
+
+
+def git(*words: str) -> str:
+    return subprocess.run(["git", *words], capture_output=True, text=True).stdout
+
+
+def start_of_branch() -> str:
+    for main in ("upstream/main", "origin/main"):
+        if commit := git("merge-base", "HEAD", main).strip():
+            return commit
+    return ""
+
+
+def touches(name: str, line: str, start: str, new: set[str]) -> bool:
+    if not line or name in new:
+        return True
+    changed = git("diff", "--unified=0", start, "--", name).splitlines()
+    return any(re.search(line, c[1:]) for c in changed if re.match(r"[+-](?![+-]{2} )", c))
+
+
+def main() -> int:
+    os.chdir(git("rev-parse", "--show-toplevel").strip())
+    start = start_of_branch()
+    if not start:
+        print("Cannot compare: origin/main is missing. Run: git fetch origin main")
+        return bool(os.environ.get("CI"))
+    new = set(git("ls-files", "--others", "--exclude-standard").splitlines())
+    changed = new | set(git("diff", "--name-only", start).splitlines())
+    messages = git("log", "--format=%B", f"{start}..HEAD")
+    reasons = set(re.findall(r"^No update: (\S+) - (?!.*\.\.\.$)\S.{4,}", messages, re.M))
+    missed = {}
+    for pattern, line, other, why in MAP:
+        done = other in reasons or any(n == other or n.startswith(f"{other}/") for n in changed)
+        causes = [n for n in sorted(changed) if not done and fnmatch(n, pattern)]
+        if causes := [n for n in causes if touches(n, line, start, new)]:
+            missed[other] = f"{other}: {why}. Changed: {', '.join(causes)}"
+    if missed:
+        print("Something that belongs to your change did not change:", *missed.values(), sep="\n  ")
+        print("Update it. If there is nothing to update, say why in a commit message:")
+        print(*(f"  No update: {other} - because ..." for other in missed), sep="\n")
+    return bool(missed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

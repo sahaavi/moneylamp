@@ -91,23 +91,26 @@ git pull && docker compose up -d --build
 It saves everything before it changes the database. To go back, install the older version again and restore the file
 that starts with `before-update`.
 
+You get finished versions, because the README takes the branch `release`. `main` is where the next one is made. On `main` by
+accident? Run `git fetch && git switch release` once. What is new: [Releases](https://github.com/sahaavi/moneylamp/releases).
+
 ## Settings
 
-Both are optional. They go under `environment` in `compose.override.yaml`, as above.
+All are optional. They go under `environment` in `compose.override.yaml`, as above. Only `PORT` goes in a file named `.env`
+next to `compose.yaml`.
 
 | Name | What it is | Without it |
 |---|---|---|
 | `APP_URL` | The address people open | `http://localhost:8080` |
 | `TRUSTED_PROXY_COUNT` | How many proxies of yours stand in front | `0` |
+| `HSTS_SECONDS` | With an `https` address: how long browsers refuse to open it without `https` | `0` |
+| `PORT` | The port on your computer | `8080` |
 
-Another port for the only copy? Use this as `compose.override.yaml`:
+Another port for the only copy? Put this in `.env`:
 
-```yaml
-services:
-  app:
-    environment:
-      APP_URL: http://localhost:8090
-    ports: !override ["127.0.0.1:8090:8000"]
+```
+PORT=8090
+APP_URL=http://localhost:8090
 ```
 
 ## A second copy on one computer
