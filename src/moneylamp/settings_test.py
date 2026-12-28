@@ -16,7 +16,9 @@ DATABASES["default"] |= {  # noqa: F405
     "PORT": os.environ.get("TEST_POSTGRES_PORT", "55450"),
 }
 
-# Test databases are kept between runs. A changed migration changes the name, so none is stale.
+# Test databases are kept between runs. A changed migration changes the name, so none is stale. Every
+# folder has its own, so agents that work side by side do not disturb each other.
 _migrations = sorted(Path(__file__).parent.glob("*/migrations/0*.py"))
-_version = hashlib.sha256(b"".join(path.read_bytes() for path in _migrations)).hexdigest()[:10]
+_parts = [str(Path(__file__)).encode(), *(path.read_bytes() for path in _migrations)]
+_version = hashlib.sha256(b"".join(_parts)).hexdigest()[:10]
 DATABASES["default"]["TEST"] = {"NAME": f"test_{_version}"}  # noqa: F405

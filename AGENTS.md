@@ -59,7 +59,7 @@ docker run -d --name moneylamp-test-db -p 127.0.0.1:55450:5432 -e POSTGRES_USER=
 uv sync && npm --prefix web ci   # also in every new folder of git worktree
 scripts/check            # everything, each time before you save a step
 uv run pytest -q --numprocesses 4   # only the tests
-scripts/journeys         # the web app in a real browser. Not next to other heavy work: it fails from the load
+scripts/journeys         # the web app in a real browser. One at a time on a computer: it fails from the load
 scripts/also-update      # what belongs to your change and did not change. Part of scripts/check
 scripts/private-check F  # looks for private data in the text F, before you post it
 uv run python tests/agent_set/run.py claude  # a real agent logs made-up statements. Costs tokens, so ask first
