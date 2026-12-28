@@ -40,14 +40,15 @@ One problem, one branch, one pull request.
 
 1. **Take the issue.** `scripts/start 12` makes the branch `issue-12` and a draft pull request, so everybody sees that it is
    taken. Somebody has it already? It says so. From a fork, write "I take this" in the issue instead. A small fix without an
-   issue needs only a branch.
+   issue needs only a branch. Write your plan under "Where it stands" in the draft before you begin.
 2. **Look for a clash.** `gh pr diff NUMBER --name-only` shows what another open pull request changes. Never two at the same
    time on database migrations, on `ledger.py` or on the same page. One folder for each agent: `git worktree add`.
-3. **Write the test first**, see it fail, then make it pass.
+3. **Write the test first**, see it fail, and push it (`wip: ...`). Then make it pass.
 4. **Change what belongs to it.** `scripts/also-update` holds the list and says what you missed. Nothing to change there?
    Say why in a commit message: `No update: web/e2e - the page looks the same`.
 5. **Commit and push after every step** that works, also when it is only half of the whole. Everything becomes one commit in
-   the end. Run `scripts/check` before each commit, and `scripts/journeys` when a page changed.
+   the end. Run `scripts/check` before each commit, and `scripts/journeys` when a page changed. Only a `wip:` commit may
+   fail them. What looks for private data runs by itself and always counts.
 6. **Found something else?** Small and in the way: fix it here. Otherwise it is a new issue, and you go on.
 7. **Let somebody look who did not write it:** a person, or one agent with a fresh start. Once, at the end.
 8. **Finish the pull request.** The title is `fix: ...` or `feat: ...` in words a user understands, because it becomes the
@@ -63,7 +64,8 @@ Whoever goes on after you sees only what is on GitHub. So before you stop, and a
 
 Work may stop without a warning. `scripts/start` shows files that were not committed, commits that were not pushed, and
 drafts without a push for a day. **Such a draft may be taken over:** `scripts/start 12 --continue`. Go on from there, never
-start again from zero. Less than a day? Only when you know that its session is over.
+start again from zero. Less than a day? Only when you know that its session is over. In the folder where it stopped, that
+also works with files that were not committed: read them first, then push them.
 
 ## Licence
 
