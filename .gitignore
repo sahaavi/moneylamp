@@ -11,6 +11,9 @@ web/test-results/
 .env.*
 !.env.example
 backups/
-.claude/
+.claude/*
+!.claude/settings.json
+/local-plan/
+/private/
 .coverage
 *.tsbuildinfo

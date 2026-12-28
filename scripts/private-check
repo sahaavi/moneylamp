@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Stops secrets and real financial data before they leave this computer.
+
+    scripts/private-check              every file of the project
+    scripts/private-check --staged     what the next commit holds (the hook before a commit)
+    scripts/private-check --outgoing   what a push would send (the hook before a push)
+    scripts/private-check text.md      a text before you post it. Use - to read it from a pipe
+
+It says where, and never repeats what it found. On the maintainer's computer it also looks for the
+words in words.txt, in the folder that `git config moneylamp.private` names.
+
+A wrong alarm? Change the made-up value. Loosening a rule here needs the maintainer's yes.
+It cannot look at pictures: do that yourself.
+"""
+
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path, PurePosixPath
+
+SECRET = re.compile(
+    r"BEGIN [A-Z ]*PRIVATE KEY|AKIA[0-9A-Z]{16}|gh[pousr]_\w{30,}|github_pat_\w{30,}"
+    r"|\bsk-[\w-]{30,}|\bxox[abp]-[\w-]{20,}|[Bb]earer [\w-]{40,}"
+)
+EMAIL = re.compile(r"[\w.+-]+@([\w-]+\.)+[a-z]{2,}", re.IGNORECASE)
+MADE_UP_EMAIL = re.compile(
+    r"@([\w-]+\.)*example\.(com|org|net)$|^git@github\.com$|noreply", re.IGNORECASE
+)
+CARD = re.compile(
+    r"(?<![\w.-])(\d{13,19}|\d{4}([ -])\d{4}\2\d{4}\2\d{1,7}|\d{4}([ -])\d{6}\3\d{5})(?![\w.-])"
+)
+IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b")
+KNOWN_MADE_UP = {"4242424242424242", "4111111111111111", "DE89370400440532013000"}
+
+DATA_FILE = re.compile(
+    r"\.(csv|tsv|pdf|ofx|qfx|qif|sta|mt940|xlsx?|ods|numbers|zip|gz|7z|dump|sql|sqlite3?|db|pem|key"
+    r"|p12|pfx)$|(^|/)\.env(\.|$)",
+    re.IGNORECASE,
+)
+PICTURE = re.compile(r"\.(png|jpe?g|webp|gif|heic|mp4|mov|webm)$", re.IGNORECASE)
+PICTURE_FOLDERS = ("docs/pictures/", "web/public/")
+PRIVATE_FOLDERS = ("local-plan/", "private/", "backups/")
+LOCK_FILES = {"uv.lock", "package-lock.json"}
+WRITTEN_BY = re.compile(r"^(co-authored-by|signed-off-by):.*$", re.IGNORECASE | re.MULTILINE)
+
+
+def git(*words: str) -> bytes:
+    return subprocess.run(["git", *words], check=True, capture_output=True).stdout
+
+
+def names(*words: str) -> list[str]:
+    return [name.decode() for name in git(*words, "-z").split(b"\0") if name]
+
+
+def is_card(digits: str) -> bool:
+    doubled = (int(d) * (1 + i % 2) for i, d in enumerate(reversed(digits)))
+    return digits[0] in "23456" and sum(n - 9 * (n > 9) for n in doubled) % 10 == 0
+
+
+def is_iban(text: str) -> bool:
+    return int("".join(str(int(c, 36)) for c in text[4:] + text[:4])) % 97 == 1
+
+
+def private_words() -> list[tuple[int, re.Pattern]]:
+    asked = subprocess.run(["git", "config", "moneylamp.private"], capture_output=True, text=True)
+    file = Path(asked.stdout.strip() or "/nowhere").expanduser() / "words.txt"
+    lines = file.read_text().splitlines() if file.is_file() else []
+    return [
+        (number, re.compile(rf"(?<!\w){re.escape(line.strip())}(?!\w)", re.IGNORECASE))
+        for number, line in enumerate(lines, 1)
+        if line.strip() and not line.startswith("#")
+    ]
+
+
+WORDS = private_words()
+
+
+def in_line(line: str) -> list[str]:
+    found = []
+    if SECRET.search(line):
+        found.append("a key or password")
+    if any(not MADE_UP_EMAIL.search(match[0]) for match in EMAIL.finditer(line)):
+        found.append("an email address that is not @example.com")
+    numbers = {re.sub(r"[ -]", "", match[0]) for match in CARD.finditer(line)}
+    if any(is_card(number) for number in numbers - KNOWN_MADE_UP):
+        found.append("a card number")
+    numbers = {match[0].replace(" ", "") for match in IBAN.finditer(line)}
+    if any(is_iban(number) for number in numbers - KNOWN_MADE_UP):
+        found.append("a bank account number")
+    return found + [f"your words.txt line {n}" for n, word in WORDS if word.search(line)]
+
+
+def in_text(where: str, content: bytes) -> list[str]:
+    if b"\0" in content[:8000] or PurePosixPath(where).name in LOCK_FILES:
+        return []
+    lines = content.decode(errors="replace").splitlines()
+    return [f"{where}:{n}  {what}" for n, line in enumerate(lines, 1) for what in in_line(line)]
+
+
+def in_name(name: str) -> list[str]:
+    if found := in_line(name):
+        return [f"the name of a file  {what}" for what in found]
+    if name.startswith(PRIVATE_FOLDERS):
+        return [f"{name}  a private folder"]
+    if DATA_FILE.search(name):
+        return [f"{name}  a statement, export or key file. Tests make theirs up in code"]
+    if PICTURE.search(name) and not name.startswith(PICTURE_FOLDERS):
+        return [f"{name}  pictures belong in {' or '.join(PICTURE_FOLDERS)}"]
+    return []
+
+
+def every_file() -> list[str]:
+    listed = names("ls-files", "--cached", "--others", "--exclude-standard")
+    files = [name for name in dict.fromkeys(listed) if Path(name).is_file()]
+    return [bad for f in files for bad in in_name(f) + in_text(f, Path(f).read_bytes())]
+
+
+def staged() -> list[str]:
+    files = names("diff", "--cached", "--name-only", "--diff-filter=d")
+    return [bad for f in files for bad in in_name(f) + in_text(f, git("show", f":{f}"))]
+
+
+def outgoing() -> list[str]:
+    tips = ["HEAD"] if sys.stdin.isatty() else [line.split()[1] for line in sys.stdin]
+    tips = [tip for tip in tips if set(tip) != {"0"}]  # only zeros: a branch is deleted
+    bad = []
+    for commit in git("rev-list", *tips, "--not", "--remotes").decode().split() if tips else []:
+        message = WRITTEN_BY.sub("", git("log", "-1", "--format=%B", commit).decode())
+        bad += in_text(f"{commit[:7]} message", message.encode())
+        listed = ("diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "--diff-filter=d")
+        for name in names(*listed, commit):
+            content = git("show", f"{commit}:{name}")
+            bad += [f"{commit[:7]} {what}" for what in in_name(name) + in_text(name, content)]
+    return bad
+
+
+def main(asked: list[str]) -> int:
+    if asked and not asked[0].startswith("--"):
+        texts = [(f, sys.stdin.buffer.read() if f == "-" else Path(f).read_bytes()) for f in asked]
+        bad = [what for name, content in texts for what in in_text(name, content)]
+    else:
+        os.chdir(git("rev-parse", "--show-toplevel").decode().strip())
+        bad = {"--staged": staged, "--outgoing": outgoing}.get("".join(asked), every_file)()
+    if bad:
+        print("Private data or a key? This must not leave your computer:", *bad, sep="\n  ")
+        print("Nothing was sent. If it is real and already online, see SECURITY.md.")
+    return bool(bad)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
