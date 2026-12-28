@@ -25,7 +25,7 @@ You need [Docker](https://docs.docker.com/get-started/get-docker/).
 deleting one deletes the other.
 
 ```bash
-git clone https://github.com/sahaavi/moneylamp && cd moneylamp
+git clone -b release https://github.com/sahaavi/moneylamp && cd moneylamp
 ```
 ```bash
 docker compose up -d
