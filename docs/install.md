@@ -4,6 +4,7 @@
 - [Backups](#backups)
 - [Update](#update)
 - [Settings](#settings)
+- [A second copy on one computer](#a-second-copy-on-one-computer)
 - [When something is wrong](#when-something-is-wrong)
 
 ## On your phone and other devices
@@ -51,7 +52,8 @@ docker compose logs app
 
 Then connect your agents again, so they use the new address.
 
-On the phone, open the address and choose "Add to home screen".
+On the phone, open the address and choose "Add to home screen". There you look, and add things by hand. Logging by talking
+still happens on a computer, with an agent such as Claude Code.
 
 ## Backups
 
@@ -98,7 +100,7 @@ Both are optional. They go under `environment` in `compose.override.yaml`, as ab
 | `APP_URL` | The address people open | `http://localhost:8080` |
 | `TRUSTED_PROXY_COUNT` | How many proxies of yours stand in front | `0` |
 
-Another port? Use this as `compose.override.yaml`:
+Another port for the only copy? Use this as `compose.override.yaml`:
 
 ```yaml
 services:
@@ -106,6 +108,30 @@ services:
     environment:
       APP_URL: http://localhost:8090
     ports: !override ["127.0.0.1:8090:8000"]
+```
+
+## A second copy on one computer
+
+For example one that you use, and one to try things or to work on the code. Docker tells copies apart by their name, not
+by their folder, and every copy is named `moneylamp`. **Two copies with the same name share their data, and
+`docker compose down -v` in one folder deletes the data of both.**
+
+So before you start the second one, put this in a `compose.override.yaml` in its folder:
+
+```yaml
+name: moneylamp-second
+services:
+  app:
+    image: moneylamp-second:local
+    environment:
+      APP_URL: http://localhost:8090
+    ports: !override ["127.0.0.1:8090:8000"]
+```
+
+Look before you start it. The first line of this must be `name: moneylamp-second`:
+
+```bash
+docker compose config
 ```
 
 ## When something is wrong
@@ -116,4 +142,4 @@ services:
 | "port is already allocated" | Use another port, as above |
 | "Bad Request" at your own address | `APP_URL` must be exactly what the browser shows, without a `/` at the end |
 | You forgot your password, or lost your phone | `docker compose exec app python manage.py new_password you@example.com` |
-| The agent cannot connect | Open a new chat. If that does not help, connect it again in Settings |
+| The agent cannot connect | It must run on a computer that can open Moneylamp. The Claude and ChatGPT chat apps cannot. Open a new chat. If that does not help, connect it again in Settings |

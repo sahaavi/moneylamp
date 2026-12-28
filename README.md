@@ -4,7 +4,7 @@
 
 **See where your money goes. Your agent does the logging.**
 
-Tell Claude, Codex or another AI agent what you spent, or hand it a statement. It writes everything down.
+Tell Claude Code, Codex or another agent on your computer what you spent, or hand it a statement. It writes everything down.
 You open Moneylamp to look. It runs on your own computer, and your figures stay there.
 
 | | |
@@ -19,6 +19,10 @@ Any home currency. Accounts in other currencies too. Works by hand as well, with
 ## Install
 
 You need [Docker](https://docs.docker.com/get-started/get-docker/).
+
+**Already have Moneylamp on this computer?** Give the second copy
+[its own name](docs/install.md#a-second-copy-on-one-computer) before you start it. Otherwise both use the same data, and
+deleting one deletes the other.
 
 ```bash
 git clone https://github.com/sahaavi/moneylamp && cd moneylamp
@@ -35,9 +39,12 @@ Want to look around first? Fill the empty app with a made-up person, and sign in
 docker compose exec app python manage.py sample_data
 ```
 
-`docker compose down -v` throws everything away again.
+`docker compose down -v` deletes everything in Moneylamp again, for good.
 
 ## Connect your agent
+
+It works with **Claude Code** and **Codex**, because they run on your computer. The Claude and ChatGPT chat apps, on the
+web or on a phone, connect from the cloud and cannot reach Moneylamp.
 
 In Moneylamp, open **Settings → AI agents → Connect an agent** and pick yours. It shows one thing to paste.
 Then open a new chat and say what happened:
@@ -50,10 +57,12 @@ Then open a new chat and say what happened:
 >
 > What did I spend on eating out this month?
 
+A statement can be a CSV or a PDF that you downloaded. Scanned paper is not tested.
+
 You choose what each agent may do: **Record and show me**, **Ask me first**, or **Read only**.
 
-Good to know: Moneylamp sends your data nowhere. But an agent such as Claude or Codex works in its maker's
-cloud, so its maker sees the statement you give it and the figures it asks for.
+Good to know: Moneylamp sends your data nowhere. But Claude Code and Codex send what they read
+to their makers, so those see the statement you give them and the figures they ask for.
 
 ## Look after it
 

@@ -4,7 +4,8 @@
     uv run python tests/agent_set/run.py codex --only csv --jobs 3
 
 It costs real tokens, so it only runs when you ask. Needs the test database from AGENTS.md and
-the agent's own command, signed in. Exits with 1 when a row is missing, doubled or wrong.
+the agent's own command, signed in. The PDFs also need the browser of scripts/journeys.
+Exits with 1 when a row is missing, doubled or wrong.
 """
 
 import argparse
@@ -190,7 +191,11 @@ def one(job) -> dict:
     case, runner, model = job
     folder = Path(tempfile.mkdtemp(prefix="agent-case-"))
     if case.file:
-        (folder / case.file[0]).write_text(case.file[1])
+        name, text = case.file
+        if name.endswith(".pdf"):
+            print_pdf(text, folder / name)
+        else:
+            (folder / name).write_text(text)
     try:
         book, token = prepare(case)
         result = score(case, book, runner(case, token, folder, model))
@@ -240,6 +245,7 @@ if __name__ == "__main__":
     django.setup()
     from cases import ZONE, requests, statements
     from django.db import connection
+    from papers import print_pdf
 
     from moneylamp.agents import connections
     from moneylamp.book import accounts, entries, groups

@@ -73,6 +73,7 @@ test('sign in with a code, a recovery code and a passkey', async ({ page }) => {
 test('connect an agent, let it write, then only read', async ({ page }) => {
   await page.goto('/settings/agents')
   await page.getByRole('button', { name: 'Connect an agent' }).click()
+  await expect(page.getByText('The Claude and ChatGPT chat apps cannot reach Moneylamp.')).toBeVisible()
   const ask = await connect(page)
   const rows = [{ description: 'Night bus', amount: '4.50', category: 'Transport' }]
   expect((await ask('log_transactions', { account: 'Chequing', rows })).isError).toBe(false)

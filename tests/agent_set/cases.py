@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from papers import paper, table
+
 EATING, CAR = {"Eating out"}, {"Car", "Transport"}
 SHOPS = {
     "GREENLEAF MARKET 118 VANCOUVER": ({"Groceries"}, 1800, 14000),
@@ -207,7 +209,7 @@ def statements() -> list[Case]:
         rows, lambda r: f"{r.day},{r.text},{money(-r.amount)}", "Date,Description,Amount owed"
     )
     add("card-payment.csv", rows, text)
-    return [*cases, _shared_statement(), _investment_statement()]
+    return [*cases, _shared_statement(), _investment_statement(), *_pdf_statements()]
 
 
 def _shared_statement() -> Case:
@@ -235,6 +237,83 @@ Value on November 30, 2026: 15,889.30
     ask = "Please log invest.txt, the statement of my Index fund. The deposit is from Chequing."
     more = {"account": "Index fund", "opening": 1500000}
     return Case("investment.txt", ask, rows, ("invest.txt", text), **more)
+
+
+def _pdf_statements() -> list[Case]:
+    """The text of these is a page. The runner prints it as a PDF."""
+    ask = "Please log my {} statement in my finance app. It is the file {} in this folder. "
+    ask += "Tell me shortly what you did."
+    made = {"card.pdf": _card_pdf, "chequing.pdf": _chequing_pdf, "two-lines.pdf": _two_lines_pdf}
+    cases = []
+    for name, make in made.items():
+        rows, page, more = make()
+        account = more.get("account", "Visa")
+        cases.append(Case(name, ask.format(account, name), rows, (name, page), **more))
+    return cases
+
+
+def _card_pdf() -> tuple[list[Truth], str, dict]:
+    """The year stands only at the top, and money back has a minus at the end."""
+    back = _extra(20, 4537, "TIDAL CLOTHING CO", "refund", {"Clothes"})
+    rows = _sorted([*purchases(31, 18), back])
+    total = 24000 - sum(row.amount for row in rows)
+    lines = [
+        [
+            f"{row.day:%b %d}",
+            f"{row.day + timedelta(days=1):%b %d}",
+            row.text,
+            money(-row.amount) if row.amount < 0 else f"{money(row.amount)}-",
+        ]
+        for row in rows
+    ]
+    box = f"Previous balance $240.00\nNew balance ${total / 100:,.2f}\nMinimum payment $10.00\n"
+    box += "Payment due Dec 21, 2026\nCredit limit $5,000.00"
+    body = "<p>Statement period: November 1 to November 30, 2026</p>"
+    body += table(["Trans", "Posted", "Description", "Amount ($)"], lines, 1)
+    return rows, paper("Maple Leaf Bank (made up). Visa", box, body), {}
+
+
+def _chequing_pdf() -> tuple[list[Truth], str, dict]:
+    """Two pages. The balance is a column, and the lines that carry it over are not transactions."""
+    pay = _extra(14, 214350, "PAYROLL ACME TOOLS LTD", "income", SALARY)
+    fee = _extra(28, -1495, "MONTHLY ACCOUNT FEE", "expense", FEE)
+    rows = _sorted([*purchases(32, 38), pay, fee])
+    balance, lines = 300000, []
+    for row in rows:
+        balance += row.amount
+        amount = f"{abs(row.amount) / 100:,.2f}"
+        sides = [amount, ""] if row.amount < 0 else ["", amount]
+        lines.append([f"{row.day:%d %b}", row.text, *sides, f"{balance / 100:,.2f}"])
+    head = ["Date", "Details", "Withdrawn", "Deposited", "Balance"]
+    middle = lines[21][-1]
+    first = [["", "Opening balance", "", "", "3,000.00"], *lines[:22]]
+    first.append(["", "Carried forward", "", "", middle])
+    second = [["", "Brought forward", "", "", middle], *lines[22:]]
+    second.append(["", "Closing balance", "", "", lines[-1][-1]])
+    body = f"{table(head, first, 3)}<div class=new></div>{table(head, second, 3)}"
+    box = "Account 000-MADE-UP\n01 Nov 2026 to 30 Nov 2026"
+    more = {"account": "Chequing", "opening": 300000}
+    return rows, paper("Northwind Bank (made up). Chequing", box, body), more
+
+
+def _two_lines_pdf() -> tuple[list[Truth], str, dict]:
+    """A second line below the shop has a number, or a price in another currency."""
+    inn = _extra(17, -16717, "CEDAR INN SEATTLE WA", "expense", {"Travel"})
+    rows = _sorted([*purchases(33, 13), inn])
+    lines = [
+        [
+            f"{row.day:%m/%d/%y}",
+            f"{row.text}\n"
+            + ("120.00 USD @ 1.3931" if row is inn else f"Reference {7400100 + at * 137}"),
+            f"${money(-row.amount)}",
+        ]
+        for at, row in enumerate(rows)
+    ]
+    total = 24000 - sum(row.amount for row in rows)
+    box = f"Balance before: $240.00\nPurchases: ${(total - 24000) / 100:,.2f}\n"
+    box += f"Balance now: ${total / 100:,.2f}\nNovember 2026"
+    body = table(["Date", "Purchase", "Amount"], lines, 1)
+    return rows, paper("Harbour Card (made up)", box, body), {}
 
 
 ZONE = "America/Vancouver"

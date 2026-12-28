@@ -51,6 +51,9 @@ export function ConnectAgent({ onConnected }: { onConnected?: () => void }) {
   if (!made) {
     return (
       <div className="grid gap-2">
+        <p className="mb-2 text-sm text-muted-foreground">
+          Pick an agent that runs on your computer. The Claude and ChatGPT chat apps cannot reach Moneylamp.
+        </p>
         {KINDS.map((name) => (
           <Button
             key={name} type="button" variant="outline" className="h-14 justify-start gap-3 text-base"
