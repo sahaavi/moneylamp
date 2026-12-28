@@ -21,16 +21,31 @@ from pathlib import Path, PurePosixPath
 
 SECRET = re.compile(
     r"BEGIN [A-Z ]*PRIVATE KEY|AKIA[0-9A-Z]{16}|gh[pousr]_\w{30,}|github_pat_\w{30,}"
-    r"|\bsk-[\w-]{30,}|\bxox[abp]-[\w-]{20,}|[Bb]earer [\w-]{40,}"
+    r"|\bsk-[\w-]{30,}|\b[rs]k_live_\w{20,}|\bAIza[\w-]{35}|\bxox[abp]-[\w-]{20,}"
+    r"|[Bb]earer [\w-]{40,}"
 )
 EMAIL = re.compile(r"[\w.+-]+@([\w-]+\.)+[a-z]{2,}", re.IGNORECASE)
 MADE_UP_EMAIL = re.compile(
-    r"@([\w-]+\.)*example\.(com|org|net)$|^git@github\.com$|noreply", re.IGNORECASE
+    r"@([\w-]+\.)*example\.(com|org|net)$|^git@github\.com$|noreply|\.(png|jpe?g|webp|svg)$",
+    re.IGNORECASE,
 )
 CARD = re.compile(
-    r"(?<![\w.-])(\d{13,19}|\d{4}([ -])\d{4}\2\d{4}\2\d{1,7}|\d{4}([ -])\d{6}\3\d{5})(?![\w.-])"
+    r"(?<![^\W_])(?<!\d[.,])"
+    r"(\d{13,19}|\d{4}([ -])\d{4}\2\d{4}\2\d{1,7}|\d{4}([ -])\d{6}\3\d{5})"
+    r"(?![^\W_]|[.,]\d)"
 )
-IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b")
+IBAN = re.compile(r"(?<![^\W_])[A-Z]{2}\d{2}(?: ?[A-Z0-9]){11,30}", re.IGNORECASE)
+# How long an account number is in each country. Without it, the word after it would count as part of it.
+IBAN_LENGTHS = {
+    country: length
+    for length, countries in {
+        15: "NO", 16: "BE", 18: "DK FI FO GL NL", 19: "MK SI", 20: "AT BA EE KZ LT LU XK",
+        21: "CH HR LI LV", 22: "BG BH CR DE GB GE IE ME RS", 23: "AE GI IL",
+        24: "AD CZ ES MD PK RO SA SE SK TN", 25: "PT", 26: "IS TR", 27: "FR GR IT MC SM",
+        28: "AL AZ CY DO GT HU LB PL", 29: "BR EG PS QA UA", 30: "JO KW MU", 31: "MT",
+    }.items()
+    for country in countries.split()
+}  # fmt: skip
 KNOWN_MADE_UP = {"4242424242424242", "4111111111111111", "DE89370400440532013000"}
 
 DATA_FILE = re.compile(
@@ -42,7 +57,7 @@ PICTURE = re.compile(r"\.(png|jpe?g|webp|gif|heic|mp4|mov|webm)$", re.IGNORECASE
 PICTURE_FOLDERS = ("docs/pictures/", "web/public/")
 PRIVATE_FOLDERS = ("local-plan/", "private/", "backups/")
 LOCK_FILES = {"uv.lock", "package-lock.json"}
-WRITTEN_BY = re.compile(r"^(co-authored-by|signed-off-by):.*$", re.IGNORECASE | re.MULTILINE)
+WRITTEN_BY = re.compile(r"^((?:co-authored|signed-off)-by:.*)<\S+@\S+>", re.I | re.M)
 
 
 def git(*words: str) -> bytes:
@@ -50,7 +65,7 @@ def git(*words: str) -> bytes:
 
 
 def names(*words: str) -> list[str]:
-    return [name.decode() for name in git(*words, "-z").split(b"\0") if name]
+    return [os.fsdecode(name) for name in git(*words, "-z").split(b"\0") if name]
 
 
 def is_card(digits: str) -> bool:
@@ -58,8 +73,12 @@ def is_card(digits: str) -> bool:
     return digits[0] in "23456" and sum(n - 9 * (n > 9) for n in doubled) % 10 == 0
 
 
-def is_iban(text: str) -> bool:
-    return int("".join(str(int(c, 36)) for c in text[4:] + text[:4])) % 97 == 1
+def account_number(text: str) -> str:
+    """The bank account number that this text starts with, or nothing."""
+    text = text.replace(" ", "").upper()
+    text = text[: IBAN_LENGTHS.get(text[:2], len(text))]
+    right = int("".join(str(int(c, 36)) for c in text[4:] + text[:4])) % 97 == 1
+    return text if right and len(text) >= 15 else ""
 
 
 def private_words() -> list[tuple[int, re.Pattern]]:
@@ -67,7 +86,7 @@ def private_words() -> list[tuple[int, re.Pattern]]:
     file = Path(asked.stdout.strip() or "/nowhere").expanduser() / "words.txt"
     lines = file.read_text().splitlines() if file.is_file() else []
     return [
-        (number, re.compile(rf"(?<!\w){re.escape(line.strip())}(?!\w)", re.IGNORECASE))
+        (number, re.compile(rf"(?<![^\W_]){re.escape(line.strip())}(?![^\W_])", re.IGNORECASE))
         for number, line in enumerate(lines, 1)
         if line.strip() and not line.startswith("#")
     ]
@@ -77,6 +96,7 @@ WORDS = private_words()
 
 
 def in_line(line: str) -> list[str]:
+    line = re.sub(r"[^\S\t]", " ", line)  # a space that does not break is a space too
     found = []
     if SECRET.search(line):
         found.append("a key or password")
@@ -85,17 +105,30 @@ def in_line(line: str) -> list[str]:
     numbers = {re.sub(r"[ -]", "", match[0]) for match in CARD.finditer(line)}
     if any(is_card(number) for number in numbers - KNOWN_MADE_UP):
         found.append("a card number")
-    numbers = {match[0].replace(" ", "") for match in IBAN.finditer(line)}
-    if any(is_iban(number) for number in numbers - KNOWN_MADE_UP):
+    if {account_number(match[0]) for match in IBAN.finditer(line)} - KNOWN_MADE_UP - {""}:
         found.append("a bank account number")
     return found + [f"your words.txt line {n}" for n, word in WORDS if word.search(line)]
 
 
+def decoded(content: bytes) -> str | None:
+    """The text, also from a program that does not write UTF-8. None when it is not a text."""
+    if content.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return content.decode("utf-16", errors="replace")
+    if b"\0" in content[:8000]:
+        return None
+    try:
+        return content.decode()
+    except UnicodeDecodeError:
+        return content.decode("latin-1")
+
+
 def in_text(where: str, content: bytes) -> list[str]:
-    if b"\0" in content[:8000] or PurePosixPath(where).name in LOCK_FILES:
+    if PurePosixPath(where).name in LOCK_FILES or PICTURE.search(where):
         return []
-    lines = content.decode(errors="replace").splitlines()
-    return [f"{where}:{n}  {what}" for n, line in enumerate(lines, 1) for what in in_line(line)]
+    if (text := decoded(content)) is None:
+        return [f"{where}  not a text, so this cannot look into it"]
+    lines = enumerate(text.splitlines(), 1)
+    return [f"{where}:{n}  {what}" for n, line in lines for what in in_line(line)]
 
 
 def in_name(name: str) -> list[str]:
@@ -116,24 +149,46 @@ def every_file() -> list[str]:
     return [bad for f in files for bad in in_name(f) + in_text(f, Path(f).read_bytes())]
 
 
-def staged() -> list[str]:
-    files = names("diff", "--cached", "--name-only", "--diff-filter=d")
-    return [bad for f in files for bad in in_name(f) + in_text(f, git("show", f":{f}"))]
-
-
-def outgoing() -> list[str]:
-    pushed = [] if sys.stdin.isatty() else [line.split()[1] for line in sys.stdin]
-    tips = pushed or ["HEAD"]  # by hand there is no push to read
-    tips = [tip for tip in tips if set(tip) != {"0"}]  # only zeros: a branch is deleted
+def in_git(tree: str, files: list[str]) -> list[str]:
     bad = []
-    for commit in git("rev-list", *tips, "--not", "--remotes").decode().split() if tips else []:
-        message = WRITTEN_BY.sub("", git("log", "-1", "--format=%B", commit).decode())
-        bad += in_text(f"{commit[:7]} message", message.encode())
-        listed = ("diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "--diff-filter=d")
-        for name in names(*listed, commit):
-            content = git("show", f"{commit}:{name}")
-            bad += [f"{commit[:7]} {what}" for what in in_name(name) + in_text(name, content)]
+    for name in files:
+        kept = subprocess.run(["git", "cat-file", "blob", f"{tree}:{name}"], capture_output=True)
+        if kept.returncode:
+            bad.append(f"{name}  not a file. Is it another project inside this one?")
+        else:
+            bad += in_name(name) + in_text(name, kept.stdout)
     return bad
+
+
+def staged() -> list[str]:
+    return in_git("", names("diff", "--cached", "--name-only", "--diff-filter=d"))
+
+
+def in_commit(commit: str) -> list[str]:
+    message = WRITTEN_BY.sub(r"\1", git("log", "-1", "--format=%B", commit).decode())
+    # -c: of a merge, only what is in none of its parents
+    listed = ("diff-tree", "-r", "-c", "--root", "--no-commit-id", "--name-only", "--diff-filter=d")
+    found = in_text("message", message.encode()) + in_git(commit, names(*listed, commit))
+    return [f"{commit[:7]} {what}" for what in found]
+
+
+def outgoing(remote: str = "") -> list[str]:
+    """What this remote does not have yet. Without a push to read, what no remote has."""
+    lines = [] if sys.stdin.isatty() else [line.split() for line in sys.stdin]
+    # Only zeros: a branch is deleted
+    pushed = [(line[1], line[2]) for line in lines if set(line[1]) != {"0"}]
+    if lines and not pushed:
+        return []
+    bad = []
+    for tip, name in pushed:
+        bad += [f"the name of a branch or tag  {what}" for what in in_line(name)]
+        if git("cat-file", "-t", tip) == b"tag\n":
+            words = git("cat-file", "tag", tip).partition(b"\n\n")[2]
+            bad += in_text("the words of a tag", words)
+    tips = [tip for tip, _ in pushed] or ["HEAD"]
+    there = f"--remotes={remote}" if remote else "--remotes"
+    commits = git("rev-list", *tips, "--not", there).decode().split()
+    return bad + [what for commit in commits for what in in_commit(commit)]
 
 
 def main(asked: list[str]) -> int:
@@ -142,8 +197,10 @@ def main(asked: list[str]) -> int:
         bad = [what for name, content in texts for what in in_text(name, content)]
     else:
         os.chdir(git("rev-parse", "--show-toplevel").decode().strip())
-        bad = {"--staged": staged, "--outgoing": outgoing}.get("".join(asked), every_file)()
+        look = {"--staged": staged, "--outgoing": outgoing}.get("".join(asked[:1]), every_file)
+        bad = look(*asked[1:])
     if bad:
+        sys.stdout.reconfigure(errors="replace")
         print("Private data or a key? This must not leave your computer:", *bad, sep="\n  ")
         print("Nothing was sent. If it is real and already online, see SECURITY.md.")
     return bool(bad)
