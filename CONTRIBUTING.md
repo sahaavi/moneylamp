@@ -12,6 +12,10 @@ try to repeat a problem somebody reported.
 
 To see your change in the browser, start the app on port 8080 and run `npm --prefix web run dev`.
 
+Do you also use Moneylamp yourself? Then give the copy you work on
+[its own name](docs/install.md#a-second-copy-on-one-computer) first, or both share your real data. With its port 8090, run
+`APP_ADDRESS=http://127.0.0.1:8090 npm --prefix web run dev`.
+
 **Never** add a real statement, export, name or key, also not in an issue or a picture. `sample_data` fills an app with
 a made-up person.
 
