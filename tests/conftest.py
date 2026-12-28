@@ -1,13 +1,38 @@
 import json
+import tempfile
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
+from django.conf import settings
 from django.core.cache import cache
+from django.core.files import locks
+from django.core.management import call_command
 from django.test import Client
 
 from moneylamp.agents import connections as agents
 from moneylamp.book.setup import create_book
 from moneylamp.people.models import User
+
+ONE_RUN = Path(tempfile.gettempdir()) / f"{settings.DATABASES['default']['TEST']['NAME']}.lock"
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_configure(config):
+    """One run at a time in a folder: two would share a database and break each other."""
+    if hasattr(config, "workerinput"):  # a part of a run that already has its turn
+        return
+    config.one_run = ONE_RUN.open("a")  # let go when this run ends, also when it is killed
+    if not locks.lock(config.one_run, locks.LOCK_EX | locks.LOCK_NB):
+        config.get_terminal_writer().line("Waiting for another test run in this folder to end")
+        locks.lock(config.one_run, locks.LOCK_EX)
+
+
+@pytest.fixture(scope="session")
+def django_db_setup(django_db_setup, django_db_blocker):
+    """The database is kept between runs, so a run that was killed leaves its rows in it."""
+    with django_db_blocker.unblock():
+        call_command("flush", interactive=False, verbosity=0)
 
 
 @pytest.fixture

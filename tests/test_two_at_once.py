@@ -3,8 +3,10 @@
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from django.core.files import locks
 from django.db import connection
 
+from conftest import ONE_RUN
 from moneylamp.book.models import Action, Entry
 
 JSON = "application/json"
@@ -59,3 +61,9 @@ def test_two_people_split_at_the_same_moment(make_book, make_api):
     balances = [make_api(user).get("groups")["groups"][0]["balance"] for user in (robin, sam)]
     assert balances == ["5.00", "-5.00"]
     assert Entry.objects.filter(copy_of__isnull=False).count() == 5
+
+
+def test_a_second_test_run_in_this_folder_waits():
+    """A session that was cut off can leave its tests running. Both would use the same database."""
+    with ONE_RUN.open("a") as file:
+        assert not locks.lock(file, locks.LOCK_EX | locks.LOCK_NB)
