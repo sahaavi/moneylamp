@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""Run this first in every session. It shows where everything stands.
+
+    scripts/start                  what is unfinished, taken, ready and waiting
+    scripts/start 12               take issue 12: a branch and a draft pull request
+    scripts/start 12 --continue    go on with issue 12 where somebody else stopped
+
+It also turns on the checks before each commit and push. The name of the branch is the claim: GitHub
+takes `issue-12` only once, so two agents can never both have it.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from uuid import uuid4
+
+HOOKS = "scripts/hooks"
+LEFT_ALONE = 24 * 60 * 60  # seconds without a push, after which somebody else may go on
+FROM_GITHUB = {"dependencies", "github_actions", "javascript", "python", "docker"}
+
+
+def run(*words: str, folder: str | None = None, text: str | None = None):
+    try:
+        return subprocess.run(words, cwd=folder, input=text, capture_output=True, text=True)
+    except FileNotFoundError:
+        return subprocess.CompletedProcess(words, 127, "", f"{words[0]} is not installed")
+
+
+def git(*words: str, folder: str | None = None) -> str:
+    return run("git", *words, folder=folder).stdout.strip()
+
+
+def github(*words: str):
+    done = run("gh", *words)
+    return json.loads(done.stdout) if done.returncode == 0 else None
+
+
+def many(number: int | str, thing: str) -> str:
+    return f"{number} {thing}{'' if int(number) == 1 else 's'}"
+
+
+def show(title: str, lines: list[str]) -> None:
+    if lines:
+        print(title, *lines, sep="\n  ")
+
+
+def stop(*lines: str) -> int:
+    print(*lines, sep="\n")
+    return 1
+
+
+def not_committed(folder: str | None = None) -> int:
+    return len(git("status", "--porcelain", folder=folder).splitlines())
+
+
+def last_push(branch: str) -> int:
+    return int(git("log", "-1", "--format=%ct", f"origin/{branch}") or 0)
+
+
+def turn_checks_on() -> list[str]:
+    now = git("config", "core.hooksPath")
+    if not now:
+        git("config", "core.hooksPath", HOOKS)
+    return [] if now in ("", HOOKS) else [f"Your git uses the hooks in {now}, not {HOOKS}"]
+
+
+def folders() -> list[str]:
+    lines = []
+    for block in git("worktree", "list", "--porcelain").split("\n\n"):
+        folder = block.splitlines()[0].removeprefix("worktree ")
+        if not Path(folder).is_dir():
+            continue
+        branch = git("branch", "--show-current", folder=folder) or "(no branch)"
+        states = []
+        if files := not_committed(folder):
+            states.append(f"{many(files, 'file')} not committed")
+        if int(ahead := git("rev-list", "--count", "HEAD", "--not", "--remotes", folder=folder)):
+            states.append(f"{many(ahead, 'commit')} not pushed")
+        if int(behind := git("rev-list", "--count", "HEAD..@{upstream}", folder=folder) or 0):
+            states.append(f"{many(behind, 'commit')} behind GitHub, run git pull")
+        lines.append(f"{branch}  {', '.join(states) or 'up to date'}  {folder}")
+    if stashes := len(git("stash", "list").splitlines()):
+        lines.append(f"{many(stashes, 'stash').replace('stashs', 'stashes')} put aside")
+    return lines
+
+
+def pulls_in_progress(pulls: list[dict]) -> tuple[list[str], list[str]]:
+    drafts, waiting = [], []
+    for pull in pulls:
+        branch, number = pull["headRefName"], pull["number"]
+        if pull.get("isCrossRepository"):
+            waiting.append(f"#{number} from outside. Read all of it before you run any of it")
+        elif not pull["isDraft"]:
+            waiting.append(f"{branch}  #{number} is ready to look at: {pull['title']}")
+        else:
+            pushed = git("log", "-1", "--format=%cr", f"origin/{branch}")
+            free = time.time() - last_push(branch) > LEFT_ALONE
+            note = ", may be taken over" if free else ""
+            drafts.append(f"{branch}  #{number} draft, last push {pushed}{note}: {pull['title']}")
+    return drafts, waiting
+
+
+def show_issues(issues: list[dict]) -> None:
+    """Shows a title only once the maintainer said yes: until then it is a stranger's text."""
+    taken = set(re.findall(r"origin/issue-(\d+)$", git("branch", "-r"), re.MULTILINE))
+    ready, waiting, new = [], [], []
+    for issue in sorted(issues, key=lambda i: (not i["milestone"], i["number"])):
+        labels = {label["name"] for label in issue["labels"]}
+        number = f"#{issue['number']}"
+        if "ready" in labels:
+            plan = f" ({issue['milestone']['title']})" if issue["milestone"] else ""
+            if str(issue["number"]) not in taken:
+                ready.append(f"{number} {issue['title']}{plan}")
+        else:
+            (waiting if "needs decision" in labels else new).append(number)
+    show("Waiting for a decision of the maintainer", [", ".join(waiting)] if waiting else [])
+    show("Not looked at yet (docs/maintaining.md)", [", ".join(new)] if new else [])
+    show("Ready. Take one with: scripts/start NUMBER", ready)
+
+
+def differences(pulls: list[dict], labels: list[dict]) -> list[str]:
+    """What is not code gets out of step too."""
+    lines = []
+    tag = git("describe", "--tags", "--abbrev=0", "origin/main")
+    release = git("rev-parse", "-q", "--verify", "origin/release")
+    if tag and (since := int(git("rev-list", "--count", f"{tag}..origin/main"))):
+        lines.append(f"{many(since, 'commit')} on main since {tag}")
+    if tag and release and release != git("rev-parse", f"{tag}^{{commit}}"):
+        lines.append(f"The branch release is not at {tag}")
+    known = {"origin/main", "origin/release", "origin/HEAD", "origin"}
+    known |= {f"origin/{pull['headRefName']}" for pull in pulls}
+    listed = git("branch", "-r", "--list", "origin/*", "--format=%(refname:short)").splitlines()
+    if left := [name.removeprefix("origin/") for name in listed if name not in known]:
+        lines.append(f"Branches without an open pull request: {', '.join(left)}")
+    guide = re.findall(r"^\| `([\w ]+)` \|", Path("docs/maintaining.md").read_text(), re.MULTILINE)
+    there = {label["name"] for label in labels}
+    if missing := set(guide) - there:
+        lines.append(f"Labels missing on GitHub: {', '.join(sorted(missing))}")
+    if extra := there - set(guide) - FROM_GITHUB:
+        lines.append(f"Labels the guide does not know: {', '.join(sorted(extra))}")
+    return lines
+
+
+def private_folder() -> list[str]:
+    if not (place := git("config", "moneylamp.private")):
+        return []
+    folder = Path(place).expanduser()
+    lines = [f"Read {folder}/NOTES.md. Nothing in this folder may be repeated on GitHub"]
+    words = folder / "words.txt"
+    listed = words.read_text().splitlines() if words.is_file() else []
+    if not any(line.strip() and not line.startswith("#") for line in listed):
+        lines.append(f"{words} is empty, so real names are not caught")
+    return lines
+
+
+def overview() -> int:
+    notes = turn_checks_on()
+    asked = {
+        "pulls": "pr list --json number,title,isDraft,headRefName,isCrossRepository --limit 50",
+        "issues": "issue list --json number,title,labels,milestone --limit 200",
+        "labels": "label list --json name --limit 100",
+    }
+    with ThreadPoolExecutor() as pool:
+        fetched = pool.submit(run, "git", "fetch", "--quiet", "--prune", "origin")
+        answers = {name: pool.submit(github, *words.split()) for name, words in asked.items()}
+    if fetched.result().returncode:
+        notes.append("GitHub did not answer git, so this may be old")
+    show("On this computer", folders())
+    pulls, issues, labels = (answers[name].result() for name in asked)
+    if pulls is None or issues is None or labels is None:
+        notes.append("GitHub did not answer gh, so issues and pull requests are missing here")
+    else:
+        drafts, waiting = pulls_in_progress(pulls)
+        show("In progress. Go on with: scripts/start NUMBER --continue", drafts)
+        show("Waiting for the maintainer", waiting)
+        show_issues(issues)
+        notes += differences(pulls, labels)
+    show("Good to know", notes)
+    show("Private", private_folder())
+    return 0
+
+
+def taken(number: str, branch: str) -> int:
+    pushed = git("log", "-1", "--format=%cr", f"origin/{branch}")
+    return stop(
+        f"Issue {number} is taken{f', last push {pushed}' if pushed else ''}. Take another one.",
+        "Go on with it only if its session is over, or nothing was pushed for a day:",
+        f"scripts/start {number} --continue",
+    )
+
+
+def open_draft(number: str, branch: str, title: str) -> None:
+    template = Path(".github/pull_request_template.md").read_text()
+    body = template.replace("Fixes #", f"Fixes #{number}", 1)
+    words = ["pr", "create", "--draft", "--base", "main", "--head", branch, "--title", title]
+    done = run("gh", *words, "--body-file", "-", text=body)
+    print(done.stdout.strip())
+    if done.returncode:
+        print("Open the draft pull request yourself: gh pr create --draft", done.stderr, sep="\n")
+
+
+def take(number: str) -> int:
+    branch, before = f"issue-{number}", git("branch", "--show-current")
+    before = [before] if before else ["--detach", git("rev-parse", "HEAD")]
+    if git("rev-parse", "-q", "--verify", f"origin/{branch}"):
+        return taken(number, branch)
+    issue = github("issue", "view", number, "--json", "title,state,labels")
+    if issue is None:
+        return stop(f"GitHub does not show issue {number}. Is the number right, and gh signed in?")
+    if issue["state"] != "OPEN" or "ready" not in {label["name"] for label in issue["labels"]}:
+        return stop(f"Issue {number} is not open with the label `ready`. See docs/maintaining.md")
+    if (made := run("git", "switch", "-q", "-c", branch, "origin/main")).returncode:
+        return stop(made.stderr)
+    message = f"chore: take issue {number}\n\nClaim {uuid4().hex[:8]}"
+    pushed = run("git", "commit", "-q", "--allow-empty", "-m", message)
+    if pushed.returncode == 0:
+        pushed = run("git", "push", "-q", "-u", "origin", branch)
+    if pushed.returncode:
+        git("switch", "-q", *before)
+        git("branch", "-q", "-D", branch)
+        there = git("ls-remote", "origin", f"refs/heads/{branch}")
+        return taken(number, branch) if there else stop("Could not take it:", pushed.stderr)
+    print(f"Issue {number} is yours, on the branch {branch}.")
+    open_draft(number, branch, issue["title"])
+    print("Keep 'Where it stands' in it up to date, and push after every step.")
+    return 0
+
+
+def go_on(number: str) -> int:
+    branch = f"issue-{number}"
+    if not git("rev-parse", "-q", "--verify", f"origin/{branch}"):
+        return stop(f"Nobody has started issue {number}. Take it with: scripts/start {number}")
+    done = run("git", "switch", "-q", branch)
+    if done.returncode == 0:
+        done = run("git", "merge", "-q", "--ff-only", f"origin/{branch}")
+    if done.returncode:
+        return stop(f"Cannot open {branch} here:", done.stderr)
+    print(f"You are on {branch}. Read 'Where it stands' in its pull request: gh pr view")
+    print(git("log", "--oneline", "origin/main..HEAD"))
+    return 0
+
+
+def main(asked: list[str]) -> int:
+    os.chdir(git("rev-parse", "--show-toplevel"))
+    numbers = [word for word in asked if word.isdigit()]
+    if not numbers:
+        return overview()
+    turn_checks_on()
+    if files := not_committed():
+        return stop(
+            f"{many(files, 'file')} here not committed. Commit first, or use a folder of your own:",
+            "git worktree add --detach ../moneylamp-2 origin/main",
+        )
+    run("git", "fetch", "--quiet", "--prune", "origin")
+    return (go_on if "--continue" in asked else take)(numbers[0])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
