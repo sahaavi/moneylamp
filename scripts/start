@@ -199,7 +199,7 @@ def overview() -> int:
         notes.append("GitHub did not answer gh, so issues and pull requests are missing here")
     else:
         drafts, waiting = pulls_in_progress(pulls)
-        show("In progress. Go on with: scripts/start NUMBER --continue", drafts)
+        show("In progress. To go on with the branch issue-12: scripts/start 12 --continue", drafts)
         show("Waiting for the maintainer", waiting)
         show_issues(issues)
         notes += differences(pulls, labels)
