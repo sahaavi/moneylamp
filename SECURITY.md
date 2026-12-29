@@ -5,6 +5,15 @@ maintainers see it. Do not send real financial data; `sample_data` makes a book 
 
 Fixes go into the newest version only.
 
+## If you work on the project
+
+- **You found a problem?** No issue, no comment, no public branch, and nothing in a commit message. Tell the maintainer, or
+  use **Report a vulnerability** yourself. The fix is made in the private copy that GitHub offers there, and is written about
+  only when a version with the fix is out.
+- **Real data or a key got online?** A new commit does not help: the old one stays visible. Tell the maintainer at once, and
+  only them. A key is removed or replaced first. Then
+  [GitHub can take the rest away](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository).
+
 ## What to expect of it
 
 - Out of the box only your own computer can reach the app.

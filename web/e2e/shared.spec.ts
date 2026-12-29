@@ -56,6 +56,8 @@ test('two people split a dinner and settle up', async ({ page, browser }) => {
   await sam.goto('about:blank')
   await sam.goto(link)
   await sam.getByRole('link', { name: 'I have an account here' }).click()
+  // The page before has an Email and a Password too. On a slow computer the text landed there.
+  await expect(sam.getByRole('heading', { name: 'Sign in' })).toBeVisible()
   await sam.getByLabel('Email').fill('sam@example.com')
   await sam.getByLabel('Password').fill('another made-up password')
   await sam.getByRole('button', { name: 'Sign in' }).click()

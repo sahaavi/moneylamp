@@ -11,6 +11,24 @@ web/test-results/
 .env.*
 !.env.example
 backups/
-.claude/
+.claude/*
+!.claude/settings.json
 .coverage
 *.tsbuildinfo
+# A statement, an export, a backup or a picture of real money must not get in by accident
+*.[cCtT][sS][vV]
+*.[pP][dD][fF]
+*.[oOqQ][fF][xX]
+*.[qQ][iI][fF]
+*.[xX][lL][sS]*
+*.zip
+*.dump
+*.sqlite3
+*.pem
+*.key
+*.png
+*.jpg
+*.jpeg
+*.webp
+!docs/pictures/*
+!web/public/*

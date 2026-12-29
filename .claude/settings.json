@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "ask": [
+      "Bash(gh pr merge *)",
+      "Bash(gh pr close *)",
+      "Bash(gh release *)",
+      "Bash(gh issue close *)",
+      "Bash(gh issue comment *)",
+      "Bash(gh issue delete *)",
+      "Bash(gh label *)",
+      "Bash(gh repo *)",
+      "Bash(git tag *)",
+      "Bash(git push *release*)"
+    ]
+  }
+}

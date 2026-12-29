@@ -8,9 +8,10 @@ services:
     environment:
       APP_URL: ${APP_URL:-http://localhost:8080}
       TRUSTED_PROXY_COUNT: ${TRUSTED_PROXY_COUNT:-0}
+      HSTS_SECONDS: ${HSTS_SECONDS:-0}
       POSTGRES_HOST: db
       POSTGRES_PASSWORD: inside-this-compose-network-only
-    # Only this computer can reach the app. See README.md before you change this.
+    # Only this computer can reach the app. See docs/install.md before you change this.
     ports: ["127.0.0.1:${PORT:-8080}:8000"]
     volumes: [app_data:/data]
     depends_on:

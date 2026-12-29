@@ -26,10 +26,14 @@ PY
     pick="--grep-invert @first --shard $part/2"
     uv run python manage.py sample_data > /dev/null
   fi
-  .venv/bin/gunicorn moneylamp.wsgi -b "127.0.0.1:$port" --pythonpath src --threads 4 --log-level error & app=$!
+  requests="$DATA_DIR/requests.log"
+  .venv/bin/gunicorn moneylamp.wsgi -b "127.0.0.1:$port" --pythonpath src --threads 4 --log-level error \
+    --access-logfile "$requests" --access-logformat '%(t)s %(m)s %(U)s %(s)s' & app=$!
   for _ in $(seq 40); do curl -sf "$APP_URL/api/health" > /dev/null && break; sleep 0.5; done
   (cd web && npx playwright test --project "$project" $pick --output "test-results/$project-$part"); result=$?
   kill $app
+  # GitHub keeps nothing of a failed run, so say here what was on the page and what the app was asked.
+  [ $result = 0 ] || { cat "web/test-results/$project-$part"/*/error-context.md; tail -n 30 "$requests"; }
   return $result
 }
 

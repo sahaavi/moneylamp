@@ -1,5 +1,5 @@
 #!/bin/sh
-# Everything that must pass before a commit. Needs the test database from AGENTS.md.
+# Everything that must pass before a pull request is ready. Needs the test database from AGENTS.md.
 # Two lanes side by side: the app and the web pages. More at once is slower, not faster.
 cd "$(dirname "$0")/.." || exit 1
 export DJANGO_SETTINGS_MODULE=moneylamp.settings_test
@@ -11,6 +11,7 @@ app() {
   fail=0
   step "no prints"   sh -c '! grep -rnE "^\s*(print|breakpoint)\(|console\.log" src web/src'
   step "no secrets"  sh -c '! git grep --untracked -nIE "BEGIN [A-Z ]*PRIVATE KEY|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|sk-[A-Za-z0-9]{30,}" -- . ":!uv.lock"'
+  step "no data"     sh -c '! git ls-files -ci --exclude-from=.gitignore | grep .'
   step "lint"        uv run ruff check src tests
   step "format"      uv run ruff format --check src tests
   step "starts"      uv run python manage.py check
