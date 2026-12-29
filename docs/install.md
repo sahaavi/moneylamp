@@ -30,14 +30,11 @@ money.example.com {
 }
 ```
 
-**Then tell Moneylamp its address.** Make a file named `compose.override.yaml` next to `compose.yaml`:
+**Then tell Moneylamp its address.** Make a file named `.env` next to `compose.yaml`:
 
-```yaml
-services:
-  app:
-    environment:
-      APP_URL: https://desk.example.ts.net
-      TRUSTED_PROXY_COUNT: 1
+```
+APP_URL=https://desk.example.ts.net
+TRUSTED_PROXY_COUNT=1
 ```
 
 ```bash
@@ -96,8 +93,7 @@ accident? Run `git fetch && git switch release` once. What is new: [Releases](ht
 
 ## Settings
 
-All are optional. They go under `environment` in `compose.override.yaml`, as above. Only `PORT` goes in a file named `.env`
-next to `compose.yaml`.
+All are optional. They go in the file `.env`, as above. After a change, run `docker compose up -d`.
 
 | Name | What it is | Without it |
 |---|---|---|
@@ -106,7 +102,7 @@ next to `compose.yaml`.
 | `HSTS_SECONDS` | With an `https` address: how long browsers refuse to open it without `https` | `0` |
 | `PORT` | The port on your computer | `8080` |
 
-Another port for the only copy? Put this in `.env`:
+Another port for the only copy?
 
 ```
 PORT=8090
