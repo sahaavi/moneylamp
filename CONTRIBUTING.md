@@ -44,7 +44,8 @@ One problem, one branch, one pull request. The maintainer merges.
    ```bash
    git fetch && git switch -c issue-12 origin/main && git commit --allow-empty -m "chore: take issue 12" && git push -u origin issue-12
    ```
-2. **Open a draft with a short plan** under "Where it stands": `gh pr create --draft`.
+2. **Open a draft** with `gh pr create --draft`. Its text is `.github/pull_request_template.md`, filled in, with a short plan
+   under "Where it stands".
 3. **Test first:** see it fail, then make it pass. While you work, run only the tests of what you change.
 4. **Push what works, as soon as it works.** Everything becomes one commit in the end.
 5. **Change what belongs to it:**
