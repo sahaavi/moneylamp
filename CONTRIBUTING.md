@@ -15,8 +15,7 @@ a made-up person.
 ## Tell us something
 
 A bug, an idea or a question is an [issue](https://github.com/sahaavi/moneylamp/issues/new/choose). A security problem is
-[not](SECURITY.md). Look for the same one first, also in the closed ones. Some things are
-[not planned](README.md#what-it-does-not-do), and [the decisions](docs/decisions.md) say why.
+[not](SECURITY.md). Look for the same one first, also in the closed ones.
 
 For anything bigger than a small fix, wait until the issue has the label `ready`, so nobody builds something that will not
 fit.
@@ -25,7 +24,6 @@ fit.
 
 1. Read [AGENTS.md](AGENTS.md): the rules the product keeps and the commands.
 2. Start the test database (the command is there), then `uv sync` and `npm --prefix web ci`.
-3. Run `scripts/start`. It shows what is going on, and turns on a check that keeps private data out of commits.
 
 To see your change in the browser, start the app on port 8080 and run `npm --prefix web run dev`.
 
@@ -41,9 +39,12 @@ One problem, one branch, one pull request. The maintainer merges.
 
 **Anything bigger:**
 
-1. **Take the issue:** `scripts/start 12` makes a branch and a draft pull request. From a fork, write "I take this" in the
-   issue instead.
-2. **Write a short plan** in the draft, under "Where it stands".
+1. **Take the issue.** The name of the branch is the claim. Is the push refused? Then somebody has it: take another one. From
+   a fork, write "I take this" in the issue instead.
+   ```bash
+   git fetch && git switch -c issue-12 origin/main && git commit --allow-empty -m "chore: take issue 12" && git push -u origin issue-12
+   ```
+2. **Open a draft with a short plan** under "Where it stands": `gh pr create --draft`.
 3. **Test first:** see it fail, then make it pass. While you work, run only the tests of what you change.
 4. **Push what works, as soon as it works.** Everything becomes one commit in the end.
 5. **Change what belongs to it:**
@@ -52,7 +53,6 @@ One problem, one branch, one pull request. The maintainer merges.
    - backups, `compose.yaml` or `docker/`: `docs/install.md`
    - a page: `web/e2e`, and for the first page also `docs/pictures`
    - what the app holds: `ARCHITECTURE.md`
-   - a limit, or a choice that lasts: `docs/decisions.md`
 6. **At the end,** run `scripts/check`, and `scripts/journeys` when a page changed.
 7. **Money, sign-in, the database or privacy?** Then somebody who did not write it looks at it: a person, or one agent with
    a fresh start.
@@ -67,8 +67,8 @@ Found something else? Unless it is in your way, it is a new issue. Several agent
 Work can stop without a warning, and whoever goes on sees only what is on GitHub. The commits say what is done. "Where it
 stands" says what is next and what did not work. Update it when the plan changes and when you stop.
 
-A draft without a push for a day may be taken over: `scripts/start 12 --continue`. Sooner only when you know that its
-session is over. Go on from what is there. Files that were not committed: read them, then push them.
+A draft without a push for a day may be taken over: `gh pr checkout NUMBER`. Sooner only when you know that its session is
+over. Go on from what is there. Files that were not committed: read them, then push them.
 
 ## Licence
 

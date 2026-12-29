@@ -83,12 +83,5 @@ def test_files_and_folders_that_are_named_exist():
             assert (ROOT / name).exists(), f"{path.name}: {name}"
 
 
-def test_every_label_of_a_form_is_explained():
-    forms = "".join(p.read_text() for p in (ROOT / ".github/ISSUE_TEMPLATE").glob("*.yml"))
-    labels = set(re.findall(r"^labels: \[(\w+)\]", forms, re.MULTILINE))
-    guide = (ROOT / "docs/maintaining.md").read_text()
-    assert {name for name in labels if f"| `{name}` |" not in guide} == set()
-
-
 def test_the_instructions_for_agents_stay_short():
     assert len((ROOT / "AGENTS.md").read_text().splitlines()) <= 80

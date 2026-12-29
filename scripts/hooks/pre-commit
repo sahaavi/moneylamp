@@ -1,3 +1,0 @@
-#!/bin/sh
-# scripts/start copies this next to private-check, out of main. Git never runs it from a branch.
-exec "$(dirname "$0")/private-check" --staged

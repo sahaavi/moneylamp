@@ -78,6 +78,8 @@ to their makers, so those see the statement you give them and the figures they a
 It does not connect to your bank, move money, trade, or look up prices. An investment is worth what you, or the
 statement you give your agent, say it is.
 
+This first version is small on purpose. Ideas are welcome: open an issue.
+
 ## Take part
 
 [How it is built](ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md) · [Report a security problem](SECURITY.md)

@@ -12,18 +12,5 @@
       "Bash(git tag *)",
       "Bash(git push *release*)"
     ]
-  },
-  "hooks": {
-    "SessionStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/start",
-            "timeout": 30
-          }
-        ]
-      }
-    ]
   }
 }
