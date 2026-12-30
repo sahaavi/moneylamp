@@ -41,4 +41,8 @@ line-length = 100
 src = ["src", "tests"]
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "I", "B", "C4", "SIM", "UP", "PLC0415", "DJ"]
+select = ["E4", "E7", "E9", "F", "I", "B", "C4", "SIM", "UP", "PLC0415", "DJ", "C90"]
+
+# A higher limit or an exception needs the maintainer's yes, as in tests/test_limits.py.
+[tool.ruff.lint.mccabe]
+max-complexity = 12

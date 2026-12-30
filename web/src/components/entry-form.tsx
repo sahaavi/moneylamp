@@ -18,6 +18,7 @@ const KINDS: [Kind, string][] = [['expense', 'Expense'], ['income', 'Income'], [
 const FIELDS = ['amount', 'account', 'to_account', 'to_amount', 'home_amount', 'date', 'merchant', 'note', 'event', 'split', 'paid_by']
 
 /** One form for a new entry, for a change, and for fixing a row the agent was not sure about. */
+// oxlint-disable-next-line complexity -- eleven fields that depend on each other
 export function EntryForm({ start, save, error, saving, label, fixedAccount, recorded, children }: {
   start: EntryValues
   save: (values: EntryValues) => void

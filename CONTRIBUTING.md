@@ -54,7 +54,8 @@ One problem, one branch, one pull request. The maintainer merges.
    - backups, `compose.yaml` or `docker/`: `docs/install.md`
    - a page: `web/e2e`, and for the first page also `docs/pictures`
    - what the app holds: `ARCHITECTURE.md`
-6. **At the end,** run `scripts/check`, and `scripts/journeys` when a page changed.
+6. **At the end,** read your whole diff once and take out what the issue does not need. Then run `scripts/check`, and
+   `scripts/journeys` when a page changed.
 7. **Money, sign-in, the database or privacy?** Then somebody who did not write it looks at it: a person, or one agent with
    a fresh start.
 8. **Finish:** the title becomes the commit and the release note, so `fix: ...` or `feat: ...` in words a user understands.

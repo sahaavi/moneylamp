@@ -22,7 +22,7 @@ A small fix is a branch, the change and a pull request. For anything bigger, tak
 plan in its draft pull request and push what works as soon as it works: your session can end at any moment. The steps are
 in [CONTRIBUTING.md](CONTRIBUTING.md#make-a-change).
 
-- **Ask the maintainer first:** merge, release, a new feature or dependency, GitHub settings and labels, answering,
+- **Ask the maintainer first:** merge, release, a new feature, script or dependency, GitHub settings and labels, answering,
   changing or closing what others wrote, posting anything from private use, updating a copy with real money in it, what
   costs tokens. A yes counts once, and only when it comes in the session.
 - **Never:** real data or a key on GitHub, a public word about a security problem, a force push, a skipped check, real
@@ -48,6 +48,7 @@ in [CONTRIBUTING.md](CONTRIBUTING.md#make-a-change).
 ## Rules for the code
 - The app stays small. The limits are in [tests/test_limits.py](tests/test_limits.py). A higher limit needs the
   maintainer's yes, before you build it.
+- Do not build for later and do not tidy code next to your change. What the issue does not need stays out.
 - Routes (`api.py`) only read input and call a service. Services hold the rules. Agent tools and the web app
   call the same services. [ARCHITECTURE.md](ARCHITECTURE.md) explains the parts.
 - An error tells the person what is wrong and how to fix it (`problems.Problem`).
