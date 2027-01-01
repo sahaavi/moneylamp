@@ -202,6 +202,33 @@ def test_a_pending_row_that_the_person_added_does_not_come_back(money, agent):
     assert (checks(money), recorded(money)) == ([], ["Parking lot"])
 
 
+@pytest.mark.parametrize("sent_again", [False, True])
+def test_a_final_row_does_not_come_back_next_to_its_added_pending_row(money, agent, sent_again):
+    pending = {"description": "Parking lot", "status": "pending"}
+    send(agent, pending)
+    step = send(agent, {"description": "Parking lot 7"})["undo_id"]
+    if sent_again:
+        send(agent, pending)
+    undone = undo(money, step)
+    added = add(money, *checks(money))
+    refused = money.post(f"actions/{undone}/undo", status=409)
+    assert (refused["code"], recorded(money)) == ("duplicate", ["Parking lot"])
+    undo(money, added)
+    undo(money, undone)
+    assert recorded(money) == ["Parking lot 7"]
+
+
+def test_an_added_pending_row_stops_no_undo_that_leaves_its_final_row_out(money, agent):
+    send(agent, {"description": "Parking lot", "status": "pending"})
+    step = send(agent, {"description": "Parking lot 7"}, {"description": "Cinema", "amount": "30"})
+    final = next(e for e in money.get("entries")["entries"] if e["bank_text"] == "Parking lot 7")
+    money.delete(f"entries/{final['id']}")
+    undone = undo(money, step["undo_id"])
+    add(money, *checks(money))
+    undo(money, undone)
+    assert (checks(money), recorded(money)) == ([], ["Cinema", "Parking lot"])
+
+
 def test_a_row_held_back_by_a_later_step_waits_when_that_one_is_undone_too(money, agent):
     send(agent, {"description": "Parking lot", "status": "pending"})
     final = {"description": "Parking lot 7"}

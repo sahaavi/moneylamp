@@ -344,6 +344,16 @@ def _take_back(book: Book, asked: dict[int, dict]) -> list[int]:
     return found
 
 
+def _check_not_added(book: Book, action: Action, changes: Sequence[Change]) -> None:
+    """A pending row that the person added since and its final row are one purchase."""
+    back = {side.row_key for change in changes if change.after for side in change.after.sides}
+    taken = [row for undone in book.actions.filter(undone_by=action) for row in undone.rows_taken]
+    recorded, _ = _rows_now(book, {row["row_key"] for row in taken if row["final"] in back - {""}})
+    if recorded:
+        message = "This was added from To check since, so it would count twice. Delete that first."
+        raise Problem(message, code="duplicate", status=409)
+
+
 def _undo_rows(book: Book, action: Action, undone: Action) -> None:
     """Take away what the action asked, unless it is answered, and put back what it took away.
 
@@ -407,6 +417,7 @@ def undo(book: Book, action_id: int, *, by: str) -> Action:
         else:
             message = "This entry was changed again. Undo the later change first."
             raise Problem(message, code="changed_later", status=409)
+    _check_not_added(book, action, changes)
     action.undone_by = commit(book, changes, kind=Action.Kind.UNDO, by=by)
     _undo_rows(book, action, action.undone_by)
     action.save(update_fields=["undone_by"])
