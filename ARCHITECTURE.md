@@ -29,7 +29,8 @@ Amounts are whole numbers of the smallest unit: cents, yen, fils.
 ## Writing and undo
 `ledger.commit()` is the only way to write entries. It locks the book, writes one **action** and one **version** per
 entry (before and after), and `ledger.undo()` puts the before state back. A deleted entry keeps its versions but has no
-postings, so no total can count it.
+postings, so no total can count it. The action also keeps the rows it took away from "To check" and the numbers of those
+it put there, so undo takes that back too. What was answered or recorded since stays as it is.
 
 ## A statement
 `batches.py` reads all rows or none. A row it has seen before is skipped, the other side of a transfer is matched, and a
