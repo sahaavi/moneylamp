@@ -205,6 +205,53 @@ def test_a_number_in_the_name_of_a_shop_belongs_to_the_name(
     assert sorted(item["row"]["merchant"] for item in checks(money)) == sorted(names[-left:])
 
 
+@pytest.mark.parametrize("turned", [1, -1])
+@pytest.mark.parametrize(
+    ("first", "second", "final", "left"),
+    [
+        # Capital letters say nothing. Letters next to a digit do.
+        ("PAYPAL *LEMON123", "PAYPAL *PLUM456", "paypal *lemon123", ["PAYPAL *PLUM456"]),
+        ("PAYPAL *LEMON123", "PAYPAL *PLUM456", "PAYPAL *LEMON123", ["PAYPAL *PLUM456"]),
+        ("PAYPAL *LEMON123", "PAYPAL *PLUM456", "PAYPAL *PEAR789", None),
+        ("PAYPAL *LEMON123", "CINEMA", "PAYPAL *PLUM456", None),
+        ("A1 PIZZA", "CINEMA", "B2 PIZZA", None),
+        # The bank adds the number of the store to the name.
+        ("POS A = A1 Pizza", "POS B = Pizza", "A1 PIZZA 0031", ["POS B"]),
+        ("POS A = Pizza", "POS B = A1 Pizza", "PIZZA 0031", ["POS B"]),
+        ("POS A = Cafe 21", "POS B = Cafe", "CAFE 21 0031", ["POS B"]),
+        ("POS A = Cafe 21", "POS B = Cafe 99", "CAFE 21 0031", ["POS B"]),
+        ("CAFE 21", "CAFE 99", "CAFE 21 0031", ["CAFE 99"]),
+        ("POS A = Cafe 99", "CINEMA", "CAFE 21 0031", None),
+        ("GREENLEAF MARKET 118", "CINEMA", "Greenleaf Market 204", ["CINEMA"]),
+        # The name says the first one, the text says the second one.
+        ("CAFE 21 4001", "CARD PURCHASE", "CARD PURCHASE = Cafe 21", None),
+        ("CAFE 21 4001", "CINEMA", "CARD PURCHASE = Cafe 21", ["CINEMA"]),
+        # A text that is only the name is as good as the name.
+        ("CAFE", "CAFE 21", "CARD PURCHASE = Cafe", ["CAFE 21"]),
+        ("CAFE 21", "CAFE", "CARD PURCHASE = Cafe 21", ["CAFE"]),
+        # Only a number is different, and the final row has neither. It can be two shops.
+        ("PAYPAL *1", "PAYPAL *2", "PAYPAL *3", None),
+        ("CAFE 4001", "CAFE 21", "CARD PURCHASE", None),
+        ("PAYPAL *1", "PAYPAL *2", "PAYPAL *1", ["PAYPAL *2"]),
+        # One text with a number less is not more alike.
+        ("PAYPAL *1 = Lemon", "PAYPAL = Plum", "PAYPAL *3", None),
+    ],
+)
+def test_a_text_is_compared_with_all_its_letters_and_numbers(
+    money, send, first, second, final, left, turned
+):
+    def read(text, day):
+        description, _, name = text.partition(" = ")
+        named = {"merchant": name} if name else {}
+        return {"description": description, "date": f"2026-12-{day}"} | named
+
+    pending = [read(first, "10"), read(second, "09")]
+    send("Visa", *[row | {"status": "pending"} for row in pending][::turned])
+    assert send("Visa", read(final, "11"))["recorded"] == 1
+    both = [row["description"] for row in pending]
+    assert sorted(item["row"]["description"] for item in checks(money)) == sorted(left or both)
+
+
 @pytest.mark.parametrize("turned", [(1, 1), (1, -1), (-1, 1), (-1, -1)])
 def test_a_final_row_makes_room_when_only_that_gives_every_row_its_own(money, send, turned):
     """POS B is too late for the cinema. So POS A, of the same day as the bakery, was the cinema."""
@@ -217,7 +264,7 @@ def test_a_final_row_makes_room_when_only_that_gives_every_row_its_own(money, se
 
 @pytest.mark.parametrize("turned", [1, -1])
 def test_a_row_that_is_not_clear_by_its_text_does_not_go_by_its_amount(money, send, turned):
-    """Two of PayPal are final. It can be the two without a name, so Lemon stays."""
+    """Two of the three of PayPal are final, and nothing says which two."""
     pending = [
         {"description": "PAYPAL *1", "date": "2026-12-20"},
         {"description": "PAYPAL *2", "date": "2026-12-12"},
@@ -228,7 +275,7 @@ def test_a_row_that_is_not_clear_by_its_text_does_not_go_by_its_amount(money, se
     final = [{"description": "PAYPAL *8"}, {"description": "PAYPAL *9", "date": "2026-12-19"}]
     assert send("Visa", *final, {"description": "POS", "amount": "300"})["recorded"] == 3
     left = {item["row"]["description"]: item["row"].get("merchant") for item in checks(money)}
-    assert left == {"PAYPAL *1": None, "PAYPAL *3": "Lemon"}
+    assert left == {"PAYPAL *1": None, "PAYPAL *2": None, "PAYPAL *3": "Lemon"}
 
 
 @pytest.mark.parametrize("turned", [1, -1])

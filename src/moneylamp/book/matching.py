@@ -6,13 +6,13 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
-from moneylamp.book.drafts import Draft, Side, merchant_key, plain
+from moneylamp.book.drafts import Draft, Side, plain
 from moneylamp.book.models import Account, Book, Entry, HeldRow, Posting
 
 SAME_DAYS = 3
 MOVE_DAYS = 7
 # What says that a pending and a final row are of one shop, the surest last.
-NOTHING, SIMILAR_TEXT, TEXT, NAME = range(4)
+NOTHING, SAME_WORDS, SAME_TEXT, NAME = range(4)
 
 
 @dataclass(frozen=True)
@@ -286,43 +286,66 @@ def _split(row: dict) -> tuple:
 
 
 def _name(row: dict) -> str:
-    """A number in a name belongs to it: Cafe 21 is not Cafe 99. In a text it can be anything."""
+    """A number in a name belongs to it: Cafe 21 is not Cafe 99."""
     return plain(row.get("merchant") or "")
 
 
-def _shop(row: dict) -> str:
-    return _name(row) or merchant_key(row["description"])
+def _words(text: str) -> tuple[list[str], Counter]:
+    """The words of a text, and apart from them its numbers. LEMON123 is a word.
+
+    The bank adds a number to the same shop, of the store or the payment, and changes it.
+    """
+    words = text.split()
+    numbers = [word for word in words if word.isdecimal()]
+    if len(numbers) == len(words):
+        return words, Counter()
+    return [word for word in words if not word.isdecimal()], Counter(numbers)
 
 
 def _kind(row: dict) -> tuple:
     """Two waiting rows of one kind are as good as each other: it does not matter which one goes."""
-    return _move(row) if any(_move(row)) else _shop(row), *_split(row)
+    shop = _name(row) or plain(row["description"])
+    return _move(row) if any(_move(row)) else shop, *_split(row)
 
 
-def _likeness(pending: dict, final: dict) -> tuple[int, bool]:
+def _likeness(pending: dict, final: dict) -> tuple[int, int, bool]:
     """How much says that two rows of the same money are the same purchase or move."""
     same_split = any(_split(pending)) and _split(pending) == _split(final)
-    return _same_shop(pending, final), same_split
+    return *_same_shop(pending, final), same_split
 
 
-def _same_shop(pending: dict, final: dict) -> int:
+def _same_shop(pending: dict, final: dict) -> tuple[int, int]:
     if any(_move(pending)) and _move(pending) == _move(final):
-        return NAME
+        return NAME, 0
     name, final_name = _name(pending), _name(final)
+    text, final_text = plain(pending["description"]), plain(final["description"])
+    if (name or final_name) and (name or text) == (final_name or final_text):
+        return NAME, 0
     if name and final_name:
-        return NAME if name == final_name else NOTHING
-    text, final_text = pending["description"], final["description"]
-    if text == final_text:
-        return TEXT
-    known, unnamed = (name, final_text) if name else (final_name, text)
-    if known and known in (plain(unnamed), merchant_key(unnamed)):
-        return TEXT
-    # A final row with a name that the other text does not show: then a text that is only alike is
-    # of who took the payment, such as "PAYPAL", and says nothing about the shop.
-    alike = merchant_key(final_text) in (merchant_key(text), merchant_key(name or text))
-    return SIMILAR_TEXT if alike and not final_name else NOTHING
+        return NOTHING, 0
+    if final_name:
+        # A text that is only alike can be of who took the payment, such as "PAYPAL".
+        same = text == final_text or _name_in(text, final_name) != (NOTHING, 0)
+        return (SAME_TEXT if same else NOTHING), 0
+    return max(_same_text(text, final_text), _name_in(final_text, name))
+
+
+def _same_text(one: str, other: str) -> tuple[int, int]:
+    """How alike two texts are, and how many numbers they share."""
+    if one and one == other:
+        return SAME_TEXT, 0
+    (words, numbers), (others, other_numbers) = _words(one), _words(other)
+    if not words or words != others:
+        return NOTHING, 0
+    return SAME_WORDS, (numbers & other_numbers).total()
+
+
+def _name_in(text: str, name: str) -> tuple[int, int]:
+    """Whether the text is the full name, with its own numbers, and at most other numbers."""
+    return _same_text(name, text) if _words(name)[1] <= _words(text)[1] else (NOTHING, 0)
 
 
 def _differences(item: HeldRow, data: dict) -> tuple[bool, bool]:
     """Of two rows of one kind, the one with the same text goes first, then of the same day."""
-    return item.row["description"] != data["description"], day_of(item) != data["date"]
+    same_text = plain(item.row["description"]) == plain(data["description"])
+    return not same_text, day_of(item) != data["date"]
