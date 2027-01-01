@@ -321,6 +321,38 @@ def test_undoing_a_change_of_the_move_leaves_its_other_row_waiting(money, move):
     assert (checks(money), recorded(money)) == before
 
 
+def test_a_change_can_be_undone_when_the_other_row_is_an_entry_since(money, move):
+    add(money, move["TO VISA"])
+    step = add(money, move["PAYMENT"], move["Shop"])
+    (entry,) = [one for one in money.get("entries")["entries"] if one["bank_text"] == "TO VISA"]
+    path = f"entries/{entry['id']}"
+    noted = money.patch(path, {"note": "x"})["action"]
+    undo(money, step)
+    dearer = money.patch(path, {"amount": "600"})["action"]
+    add(money, move["PAYMENT"])
+    undo(money, dearer)
+    undo(money, noted)
+    assert (names(money), recorded(money)) == (["Shop"], ["PAYMENT", "TO VISA"])
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"kind": "expense", "account": "Visa"}, {"account": "Savings", "to_account": "Chequing"}],
+)
+def test_undoing_a_change_of_a_move_still_knows_both_rows(money, agent, change):
+    money.post("accounts", {"name": "Savings", "balance": "1", "as_of": "2026-12-01"})
+    again = {"if_duplicate": "keep"}
+    out = MOVE | {"to_account": "Visa", "description": "TO VISA"}
+    back = MOVE | {"from_account": "Chequing", "description": "PAYMENT"}
+    send(agent, out, account="Chequing")
+    send(agent, back)
+    (entry,) = [one for one in money.get("entries")["entries"] if one["bank_text"] == "TO VISA"]
+    undo(money, money.patch(f"entries/{entry['id']}", change)["action"])
+    assert send(agent, out | again, account="Chequing")["already_there"] == ["1"]
+    assert send(agent, back | again)["already_there"] == ["1"]
+    assert (checks(money), recorded(money)) == ([], ["TO VISA"])
+
+
 def test_a_row_can_be_recorded_and_be_the_other_row_of_a_move(money, move):
     payment = move["PAYMENT"]
     first = undo(money, add(money, payment))

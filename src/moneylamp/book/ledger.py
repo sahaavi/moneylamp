@@ -323,6 +323,13 @@ def pass_on(book: Book, rows: Iterable[dict]) -> None:
             action.save(update_fields=["rows_taken"])
 
 
+def _rows_now(book: Book, keys: set[str]) -> tuple[set[str], set[str]]:
+    """Which of these statement rows are recorded, and which are under "To check"."""
+    there = Posting.objects.filter(entry__book=book, row_key__in=keys)
+    waiting = book.held_rows.filter(row_key__in=keys)
+    return tuple(set(rows.values_list("row_key", flat=True)) for rows in (there, waiting))
+
+
 def _take_back(book: Book, asked: dict[int, dict]) -> list[int]:
     """Which rows go: those nobody answered since. One that was an entry before is that again."""
     found = []
@@ -354,9 +361,7 @@ def _undo_rows(book: Book, action: Action, undone: Action) -> None:
         if row["same_as"]:
             Posting.objects.filter(entry=row["same_as"], row_key=row["row_key"]).update(row_key="")
     keys = {key for row in action.rows_taken for key in (row["row_key"], row["final"]) if key}
-    there = Posting.objects.filter(entry__book=book, row_key__in=keys)
-    recorded = set(there.values_list("row_key", flat=True))
-    waiting = set(book.held_rows.filter(row_key__in=keys).values_list("row_key", flat=True))
+    recorded, waiting = _rows_now(book, keys)
     back, later = {}, []
     # The step can hold two versions of a row. The newest one comes back.
     for row in sorted(action.rows_taken, key=lambda row: row["id"]):
@@ -383,6 +388,8 @@ def undo(book: Book, action_id: int, *, by: str) -> Action:
         return action.undone_by
     versions = list(action.versions.select_related("entry").order_by("id"))
     current = drafts_of([version.entry for version in versions])
+    old = [side for version in versions if version.before for side in version.before["sides"]]
+    in_use = set().union(*_rows_now(book, {side["row_key"] for side in old} - {""}))
     changes = []
     for version in versions:
         now = current[version.entry_id]
@@ -393,6 +400,9 @@ def undo(book: Book, action_id: int, *, by: str) -> Action:
                 changes.append(Change(version.entry, None))
         elif (now and now.as_given()) == (after and after.as_given()):
             before = Draft.from_json(version.before)
+            if now:  # A row that waits, or is another entry since, is not this entry's any more.
+                own = {side.row_key for side in now.sides}
+                before = before.without_row_keys(in_use - own)
             changes.append(Change(version.entry, before.with_row_keys_of(now)))
         else:
             message = "This entry was changed again. Undo the later change first."
