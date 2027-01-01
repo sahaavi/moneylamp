@@ -4,10 +4,10 @@ import hashlib
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
-from datetime import timedelta
+from datetime import date, timedelta
 
-from moneylamp.book.drafts import Draft, Side
-from moneylamp.book.models import Account, Book, Entry, Posting
+from moneylamp.book.drafts import Draft, Side, merchant_key
+from moneylamp.book.models import Account, Book, Entry, HeldRow, Posting
 
 SAME_DAYS = 3
 MOVE_DAYS = 7
@@ -147,3 +147,47 @@ class Known:
 
 def _days_apart(row: Row, posting: Posting) -> int:
     return abs((posting.entry.date - row.draft.date).days)
+
+
+def now_final(waiting: Iterable[HeldRow], final: Iterable[Row]) -> set[HeldRow]:
+    """The pending rows whose final row is here: first by the same shop, then by any text.
+
+    Do more pending rows than final rows fit? Then it is not clear which one it is, and all stay.
+    """
+    waiting, final, found = list(waiting), list(final), set()
+    for same_shop in (True, False):
+        for item in list(waiting):
+            own = [row for row in final if _fits(item, row, same_shop)]
+            rivals = [one for one in waiting if any(_fits(one, row, same_shop) for row in own)]
+            if own and len(rivals) <= len(own):
+                final.remove(min(own, key=lambda row: _days_waited(item, row)))
+                waiting.remove(item)
+                found.add(item)
+    return found
+
+
+def day_of(item: HeldRow) -> str:
+    return item.row.get("date") or item.at.date().isoformat()
+
+
+def _fits(item: HeldRow, row: Row, same_shop: bool) -> bool:
+    return (
+        item.account_id == row.account.pk
+        and item.row["amount"] == row.data["amount"]
+        and _comes_in(item.row) == _comes_in(row.data)
+        and _days_waited(item, row) <= MOVE_DAYS
+        and (not same_shop or bool(_shop_names(item.row) & _shop_names(row.data)))
+    )
+
+
+def _comes_in(row: dict) -> bool:
+    return row.get("kind") in ("income", "refund") or row.get("from_account") is not None
+
+
+def _days_waited(item: HeldRow, row: Row) -> int:
+    return abs((row.draft.date - date.fromisoformat(day_of(item))).days)
+
+
+def _shop_names(row: dict) -> set[str]:
+    """The bank's text and the clean name, because a row may have only one of them."""
+    return {merchant_key(row.get(name) or "") for name in ("description", "merchant")} - {""}

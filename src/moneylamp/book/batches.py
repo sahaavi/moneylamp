@@ -6,7 +6,6 @@ a row is recorded, already there, or waiting under "To check". One unreadable ro
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date
 from typing import Any, Literal
 
 from django.db import transaction
@@ -29,7 +28,7 @@ from moneylamp.book.entries import SPENDING, describe
 from moneylamp.book.inputs import MOST_LINES, Input
 from moneylamp.book.ledger import Change
 from moneylamp.book.lookup import Lookup, Reference
-from moneylamp.book.matching import MOVE_DAYS, Known, Row, with_keys
+from moneylamp.book.matching import Known, Row, day_of, now_final, with_keys
 from moneylamp.book.models import Account, Action, Book, Entry, HeldRow, Posting
 from moneylamp.book.money import show, to_minor
 from moneylamp.book.setup import today
@@ -287,23 +286,14 @@ def _drop_old_pending(book: Book, found: Sorted, statement: StatementInput | Non
     """A pending row goes when its final row arrives, or when its days are on a statement."""
     final = [row for row in (*found.clear, *(row for row, _ in found.known)) if not row.pending]
     accounts = {row.account.pk for row in final}
-    waiting = book.held_rows.filter(why=Why.PENDING, skipped=False, account__in=accounts)
-    for item in waiting.select_related("account").order_by("id"):
-        day = item.row.get("date") or item.at.date().isoformat()
-        amount = to_minor(item.row["amount"], item.account.currency)
-        match = next(
-            (
-                row
-                for row in final
-                if (row.account.pk, abs(row.side.amount)) == (item.account_id, amount)
-                and abs((row.draft.date - date.fromisoformat(day)).days) <= MOVE_DAYS
-            ),
-            None,
-        )
-        on_statement = statement and statement.since and statement.until
-        if match:
-            final.remove(match)
-        if match or (on_statement and statement.since <= day <= statement.until):
+    waiting = list(
+        book.held_rows.filter(why=Why.PENDING, skipped=False, account__in=accounts).order_by("id")
+    )
+    gone = now_final(waiting, final)
+    on_statement = statement and statement.since and statement.until
+    for item in waiting:
+        listed = on_statement and statement.since <= day_of(item) <= statement.until
+        if listed or item in gone:
             item.delete()
 
 

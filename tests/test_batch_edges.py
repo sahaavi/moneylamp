@@ -66,6 +66,53 @@ def test_a_final_row_replaces_the_pending_one(money, send):
     assert [item["row"]["amount"] for item in checks(money)] == ["300.00"]
 
 
+IN, OUT = {"kind": "refund"}, {"kind": "expense"}
+PAID_IN = {"kind": "transfer", "from_account": "Chequing"}
+PAID_OUT = {"kind": "transfer", "to_account": "Chequing"}
+
+
+@pytest.mark.parametrize(
+    ("pending", "final", "left"),
+    [(OUT, IN, 1), (IN, OUT, 1), (OUT, PAID_IN, 1), (PAID_IN, PAID_OUT, 1), (IN, PAID_IN, 0)],
+)
+def test_money_back_and_money_spent_never_clear_each_other(money, send, pending, final, left):
+    send("Visa", {"status": "pending"} | pending)
+    assert send("Visa", {"date": "2026-12-12"} | final)["recorded"] == 1
+    assert len(checks(money)) == left
+
+
+@pytest.mark.parametrize(
+    ("final", "left"),
+    [
+        (["BAKERY 0031"], ["Cinema"]),
+        (["Cinema", "BAKERY 0031"], []),
+        (["Cinema", "PAYPAL *4471"], []),
+        (["PAYPAL *4471"], ["Bakery", "Cinema"]),
+        (["PAYPAL *4471", "PAYPAL *4472"], []),
+    ],
+)
+def test_the_pending_row_of_the_same_shop_goes(money, send, final, left):
+    send("Visa", *[{"status": "pending", "description": shop} for shop in ("Cinema", "Bakery")])
+    send("Visa", *[{"description": text, "if_duplicate": "keep"} for text in final])
+    assert sorted(item["row"]["description"] for item in checks(money)) == left
+
+
+def test_the_shop_is_known_by_the_text_of_the_bank_or_by_its_name(money, send):
+    shops = [{"description": "POS 77", "merchant": "Cinema"}, {"description": "SQ *LMN 4471"}]
+    send("Visa", *[shop | {"status": "pending"} for shop in shops])
+    send("Visa", {"description": "SQ *LMN 4471", "merchant": "Lemon Cafe"})
+    assert [item["row"]["description"] for item in checks(money)] == ["POS 77"]
+
+
+def test_two_pending_rows_of_one_shop_stay_until_both_are_final(money, send):
+    send("Visa", *[{"status": "pending", "date": f"2026-12-{day}"} for day in ("09", "10")])
+    send("Visa", {"date": "2026-12-11"})
+    assert len(checks(money)) == 2
+    final = [{"date": "2026-12-11"}, {"date": "2026-12-12", "if_duplicate": "keep"}]
+    send("Visa", *final)
+    assert checks(money) == []
+
+
 def test_an_old_statement_leaves_newer_pending_rows(money, send):
     send("Visa", {"status": "pending", "amount": "300", "date": "2026-12-24"})
     november = {"from": "2026-11-01", "to": "2026-11-30"}
