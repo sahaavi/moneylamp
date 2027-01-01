@@ -4,13 +4,15 @@ import hashlib
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
-from datetime import timedelta
+from datetime import date, timedelta
 
-from moneylamp.book.drafts import Draft, Side
-from moneylamp.book.models import Account, Book, Entry, Posting
+from moneylamp.book.drafts import Draft, Side, plain
+from moneylamp.book.models import Account, Book, Entry, HeldRow, Posting
 
 SAME_DAYS = 3
 MOVE_DAYS = 7
+# What says that a pending and a final row are of one shop, the surest last.
+NOTHING, SAME_WORDS, SAME_TEXT, NAME = range(4)
 
 
 @dataclass(frozen=True)
@@ -147,3 +149,203 @@ class Known:
 
 def _days_apart(row: Row, posting: Posting) -> int:
     return abs((posting.entry.date - row.draft.date).days)
+
+
+def now_final(waiting: Iterable[HeldRow], final: Iterable[Row]) -> set[HeldRow]:
+    """The pending rows whose final row is here. One final row stands for one pending row.
+
+    The surest pairs count first (this is a "rank-maximal matching"). A pending row stays when one
+    of another shop or person could take its place, because then it is not clear which is final.
+    """
+    waiting = sorted(waiting, key=lambda item: (day_of(item), item.row_key))
+    likeness: dict[tuple[int, bool], dict[str, list[HeldRow]]] = defaultdict(dict)
+    for row in sorted(final, key=lambda row: (row.draft.date, row.key)):
+        fitting = [item for item in waiting if _fits(item, row)]
+        for item in sorted(fitting, key=lambda item, data=row.data: _differences(item, data)):
+            likeness[_likeness(item.row, row.data)].setdefault(row.key, []).append(item)
+    pairs: dict[HeldRow, str] = {}
+    choices: dict[str, list[HeldRow]] = {}
+    settled: set[HeldRow | str] = set()
+    for _, more in sorted(likeness.items(), reverse=True):
+        for key, items in more.items():
+            if key not in settled:
+                choices.setdefault(key, []).extend(i for i in items if i not in settled)
+        pairs = _pairs(choices, pairs)
+        loose, beside = _loose(pairs, choices)
+        settled |= (pairs.keys() | set(pairs.values())) - loose
+        choices = {
+            key: [i for i in items if {i, key} & loose or not {i, key} & beside]
+            for key, items in choices.items()
+        }
+    return pairs.keys() - _unclear(pairs, choices, settled)
+
+
+def _pairs(choices: dict[str, list[HeldRow]], before: dict[HeldRow, str]) -> dict[HeldRow, str]:
+    """As many pairs as possible. A final row moves to another choice when that makes room."""
+    taken = dict(before)
+
+    def take(key: str, asked: set[HeldRow]) -> bool:
+        for item in choices[key]:
+            if item not in taken:
+                taken[item] = key
+                return True
+        for item in choices[key]:
+            if item not in asked:
+                asked.add(item)
+                if take(taken[item], asked):
+                    taken[item] = key
+                    return True
+        return False
+
+    asked: set[HeldRow] = set()
+    paired = set(before.values())
+    for key in choices:
+        if key not in paired and take(key, asked):  # until then, who could not move still cannot
+            asked = set()
+    return taken
+
+
+def _loose(pairs: dict[HeldRow, str], choices: dict[str, list[HeldRow]]) -> tuple[set, set]:
+    """The rows that as many pairs could also leave out, and the rows these could pair with."""
+    near = defaultdict(list)
+    for key, items in choices.items():
+        for item in items:
+            near[key].append(item)
+            near[item].append(key)
+    partner = pairs | {key: item for item, key in pairs.items()}
+    todo = [one for one in near if one not in partner]
+    loose, beside = set(todo), set()
+    while todo:
+        for other in near[todo.pop()]:
+            beside.add(other)
+            if partner[other] not in loose:
+                loose.add(partner[other])
+                todo.append(partner[other])
+    return loose, beside
+
+
+def _unclear(
+    pairs: dict[HeldRow, str], choices: dict[str, list[HeldRow]], settled: set
+) -> set[HeldRow]:
+    """Paired rows that would stay if one of another kind, which has no pair, were the final one.
+
+    A settled row always has a pair. It can only move on, and take the place of the next row.
+    """
+    pending = {key: item for item, key in pairs.items()}
+    options = defaultdict(list)
+    for key, items in choices.items():
+        for item in items:
+            options[item].append(key)
+    kinds = {item: _kind(item.row) for item in options}
+    todo = [(item, kinds[item]) for item in options if item not in pairs]
+    seen, unclear = defaultdict(set), set()
+    while todo:
+        item, kind = todo.pop()
+        for key in options[item]:
+            other = pending[key]
+            if other not in settled and kinds[other] != kind:
+                unclear.add(other)
+            comes = kind if other in settled else kinds[other]
+            # Two kinds are enough: one of them differs from any row that comes next.
+            if comes not in seen[other] and len(seen[other]) < 2:
+                seen[other].add(comes)
+                todo.append((other, comes))
+    return unclear
+
+
+def day_of(item: HeldRow) -> str:
+    return item.row.get("date") or item.at.date().isoformat()
+
+
+def _fits(item: HeldRow, row: Row) -> bool:
+    """The same money, in the same direction, around the same day, and nothing says otherwise."""
+    details = zip(
+        (*_move(item.row), *_split(item.row)), (*_move(row.data), *_split(row.data)), strict=True
+    )
+    return (
+        item.account_id == row.account.pk
+        and item.row["amount"] == row.data["amount"]
+        and _comes_in(item.row) == _comes_in(row.data)
+        and abs((row.draft.date - date.fromisoformat(day_of(item))).days) <= MOVE_DAYS
+        and all(one == other or None in (one, other) for one, other in details)
+    )
+
+
+def _comes_in(row: dict) -> bool:
+    return row.get("kind") in ("income", "refund") or row.get("from_account") is not None
+
+
+def _move(row: dict) -> tuple:
+    """The other account or group, and the person who paid back. None where the row is silent."""
+    return row.get("from_account"), row.get("to_account"), row.get("person")
+
+
+def _split(row: dict) -> tuple:
+    split = row.get("split") or {}
+    return split.get("group"), split.get("paid_by")
+
+
+def _name(row: dict) -> str:
+    """A number in a name belongs to it: Cafe 21 is not Cafe 99."""
+    return plain(row.get("merchant") or "")
+
+
+def _words(text: str) -> tuple[list[str], Counter]:
+    """The words of a text, and apart from them its numbers. LEMON123 is a word.
+
+    The bank adds a number to the same shop, of the store or the payment, and changes it.
+    """
+    words = text.split()
+    numbers = [word for word in words if word.isdecimal()]
+    if len(numbers) == len(words):
+        return words, Counter()
+    return [word for word in words if not word.isdecimal()], Counter(numbers)
+
+
+def _kind(row: dict) -> tuple:
+    """Two waiting rows of one kind are as good as each other: it does not matter which one goes."""
+    shop = _name(row) or plain(row["description"])
+    return _move(row) if any(_move(row)) else shop, *_split(row)
+
+
+def _likeness(pending: dict, final: dict) -> tuple[int, int, bool]:
+    """How much says that two rows of the same money are the same purchase or move."""
+    same_split = any(_split(pending)) and _split(pending) == _split(final)
+    return *_same_shop(pending, final), same_split
+
+
+def _same_shop(pending: dict, final: dict) -> tuple[int, int]:
+    if any(_move(pending)) and _move(pending) == _move(final):
+        return NAME, 0
+    name, final_name = _name(pending), _name(final)
+    text, final_text = plain(pending["description"]), plain(final["description"])
+    if (name or final_name) and (name or text) == (final_name or final_text):
+        return NAME, 0
+    if name and final_name:
+        return NOTHING, 0
+    if final_name:
+        # A text that is only alike can be of who took the payment, such as "PAYPAL".
+        same = text == final_text or _name_in(text, final_name) != (NOTHING, 0)
+        return (SAME_TEXT if same else NOTHING), 0
+    return max(_same_text(text, final_text), _name_in(final_text, name))
+
+
+def _same_text(one: str, other: str) -> tuple[int, int]:
+    """How alike two texts are, and how many numbers they share."""
+    if one and one == other:
+        return SAME_TEXT, 0
+    (words, numbers), (others, other_numbers) = _words(one), _words(other)
+    if not words or words != others:
+        return NOTHING, 0
+    return SAME_WORDS, (numbers & other_numbers).total()
+
+
+def _name_in(text: str, name: str) -> tuple[int, int]:
+    """Whether the text is the full name, with its own numbers, and at most other numbers."""
+    return _same_text(name, text) if _words(name)[1] <= _words(text)[1] else (NOTHING, 0)
+
+
+def _differences(item: HeldRow, data: dict) -> tuple[bool, bool]:
+    """Of two rows of one kind, the one with the same text goes first, then of the same day."""
+    same_text = plain(item.row["description"]) == plain(data["description"])
+    return not same_text, day_of(item) != data["date"]

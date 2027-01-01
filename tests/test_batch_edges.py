@@ -66,6 +66,254 @@ def test_a_final_row_replaces_the_pending_one(money, send):
     assert [item["row"]["amount"] for item in checks(money)] == ["300.00"]
 
 
+IN, OUT = {"kind": "refund"}, {"kind": "expense"}
+PAID_IN = {"kind": "transfer", "from_account": "Chequing"}
+PAID_OUT = {"kind": "transfer", "to_account": "Chequing"}
+
+
+@pytest.mark.parametrize(
+    ("pending", "final", "left"),
+    [(OUT, IN, 1), (IN, OUT, 1), (OUT, PAID_IN, 1), (PAID_IN, PAID_OUT, 1), (IN, PAID_IN, 0)],
+)
+def test_money_back_and_money_spent_never_clear_each_other(money, send, pending, final, left):
+    send("Visa", {"status": "pending"} | pending)
+    assert send("Visa", {"date": "2026-12-12"} | final)["recorded"] == 1
+    assert len(checks(money)) == left
+
+
+@pytest.mark.parametrize(
+    ("final", "left"),
+    [
+        (["BAKERY 0031"], ["Cinema"]),
+        (["Cinema", "BAKERY 0031"], []),
+        (["Cinema", "PAYPAL *4471"], []),
+        (["PAYPAL *4471"], ["Bakery", "Cinema"]),
+        (["PAYPAL *4471", "PAYPAL *4472"], []),
+    ],
+)
+def test_the_pending_row_of_the_same_shop_goes(money, send, final, left):
+    send("Visa", *[{"status": "pending", "description": shop} for shop in ("Cinema", "Bakery")])
+    send("Visa", *[{"description": text, "if_duplicate": "keep"} for text in final])
+    assert sorted(item["row"]["description"] for item in checks(money)) == left
+
+
+@pytest.mark.parametrize(
+    ("pending", "final", "left"),
+    [
+        ({"description": "SQ *LMN 4471"}, {"description": "SQ *LMN 4471", "merchant": "Lemon"}, 1),
+        ({"description": "POS 7", "merchant": "Lemon"}, {"description": "LEMON 0031"}, 1),
+        # A name that says more than the text of the bank.
+        (
+            {"description": "PAYPAL *1", "merchant": "Lemon"},
+            {"description": "PAYPAL *2", "merchant": "Plum"},
+            2,
+        ),
+    ],
+)
+def test_a_shop_is_known_by_its_name_or_the_text_of_the_bank(money, send, pending, final, left):
+    send("Visa", *[shop | {"status": "pending"} for shop in ({"description": "Cinema"}, pending)])
+    send("Visa", final)
+    assert [item["row"]["description"] for item in checks(money)][-1] == "Cinema"
+    assert len(checks(money)) == left
+
+
+@pytest.mark.parametrize(("first", "left"), [("10", "09"), ("11", "10")])
+def test_each_final_row_takes_one_pending_row_of_its_shop(money, send, first, left):
+    send("Visa", *[{"status": "pending", "date": f"2026-12-{day}"} for day in ("09", "10")])
+    send("Visa", {"date": f"2026-12-{first}"})
+    assert [item["row"]["date"] for item in checks(money)] == [f"2026-12-{left}"]
+    send("Visa", {"date": "2026-12-12", "if_duplicate": "keep"})
+    assert checks(money) == []
+
+
+def test_the_same_text_goes_before_an_older_row_of_the_same_shop(money, send):
+    older, newer = {"description": "PAYPAL *1"}, {"description": "PAYPAL *2", "date": "2026-12-11"}
+    send("Visa", older | {"status": "pending"}, newer | {"status": "pending"})
+    send("Visa", newer | {"date": "2026-12-12"})
+    assert [item["row"]["description"] for item in checks(money)] == ["PAYPAL *1"]
+
+
+@pytest.mark.parametrize("turned", [(1, 1), (1, -1), (-1, 1), (-1, -1)])
+@pytest.mark.parametrize(
+    ("pending", "left"),
+    [
+        ({"Cinema": "05", "Bakery": "12"}, 0),
+        # The first fits only one of the two final rows, but then the others are not clear either.
+        ({"Cinema": "03", "Bakery": "09", "Kiosk": "12"}, 3),
+    ],
+)
+def test_the_order_of_the_rows_changes_nothing(money, send, pending, left, turned):
+    waiting = [
+        {"status": "pending", "description": shop, "date": f"2026-12-{day}"}
+        for shop, day in pending.items()
+    ]
+    final = [{"description": f"PAYPAL *{day}", "date": f"2026-12-{day}"} for day in ("09", "14")]
+    send("Visa", *waiting[:: turned[0]])
+    assert send("Visa", *final[:: turned[1]])["recorded"] == 2
+    assert len(checks(money)) == left
+
+
+@pytest.mark.parametrize("turned", [1, -1])
+@pytest.mark.parametrize(
+    ("first", "second", "final", "left"),
+    [
+        # The name of the shop says more than a text that many shops share.
+        ("CARD 10 Lemon", "PAYPAL*1 09", "PAYPAL*3 11 Lemon", ["PAYPAL*1"]),
+        ("PAYPAL*1 10 Lemon", "PAYPAL*2 10 Plum", "PAYPAL*3 11", ["PAYPAL*1", "PAYPAL*2"]),
+        ("PAYPAL*1 09 Lemon", "PAYPAL*2 10 Plum", "PAYPAL*2 11", ["PAYPAL*1"]),
+        ("PAYPAL*1 09 Lemon", "PAYPAL*2 10 Lemon", "PAYPAL*3 11", ["PAYPAL*2"]),
+        ("PAYPAL*1 09", "PAYPAL*2 10 Lemon", "PAYPAL*3 11", ["PAYPAL*1", "PAYPAL*2"]),
+        # The very same text says more than a text that is only alike.
+        ("PAYPAL*1 09", "PAYPAL*2 10 Lemon", "PAYPAL*2 11", ["PAYPAL*1"]),
+        # Two different names are two shops, also with the same text.
+        ("PAYPAL*1 09 Lemon", "POS*7 10", "PAYPAL*1 11 Plum", ["PAYPAL*1", "POS*7"]),
+        ("PAYPAL*1 09 Lemon", "PAYPAL*2 10", "PAYPAL*1 11 Plum", ["PAYPAL*1", "PAYPAL*2"]),
+    ],
+)
+def test_a_text_that_many_shops_share_is_not_a_shop(
+    money, send, first, second, final, left, turned
+):
+    def read(text):
+        description, day, *name = text.split()
+        named = {"merchant": name[0]} if name else {}
+        return {"description": description, "date": f"2026-12-{day}"} | named
+
+    send("Visa", *[read(text) | {"status": "pending"} for text in (first, second)][::turned])
+    send("Visa", read(final))
+    assert sorted(item["row"]["description"] for item in checks(money)) == left
+
+
+@pytest.mark.parametrize("turned", [1, -1])
+@pytest.mark.parametrize("names", [("Cafe 21", "Cafe 99"), ("A1 Pizza", "B2 Pizza")])
+@pytest.mark.parametrize(
+    ("final", "left"),
+    [
+        (lambda name: {"description": "POS C", "merchant": name}, 1),
+        (lambda name: {"description": name.upper()}, 1),
+        (lambda name: {"description": "CARD PURCHASE"}, 2),
+    ],
+)
+def test_a_number_in_the_name_of_a_shop_belongs_to_the_name(
+    money, send, names, final, left, turned
+):
+    pending = [
+        {"description": "POS A", "merchant": names[0]},
+        {"description": "POS B", "merchant": names[1], "date": "2026-12-09"},
+    ]
+    send("Visa", *[row | {"status": "pending"} for row in pending][::turned])
+    assert send("Visa", final(names[0]) | {"date": "2026-12-11"})["recorded"] == 1
+    assert sorted(item["row"]["merchant"] for item in checks(money)) == sorted(names[-left:])
+
+
+@pytest.mark.parametrize("turned", [1, -1])
+@pytest.mark.parametrize(
+    ("first", "second", "final", "left"),
+    [
+        # Capital letters say nothing. Letters next to a digit do.
+        ("PAYPAL *LEMON123", "PAYPAL *PLUM456", "paypal *lemon123", ["PAYPAL *PLUM456"]),
+        ("PAYPAL *LEMON123", "PAYPAL *PLUM456", "PAYPAL *LEMON123", ["PAYPAL *PLUM456"]),
+        ("PAYPAL *LEMON123", "PAYPAL *PLUM456", "PAYPAL *PEAR789", None),
+        ("PAYPAL *LEMON123", "CINEMA", "PAYPAL *PLUM456", None),
+        ("A1 PIZZA", "CINEMA", "B2 PIZZA", None),
+        # The bank adds the number of the store to the name.
+        ("POS A = A1 Pizza", "POS B = Pizza", "A1 PIZZA 0031", ["POS B"]),
+        ("POS A = Pizza", "POS B = A1 Pizza", "PIZZA 0031", ["POS B"]),
+        ("POS A = Cafe 21", "POS B = Cafe", "CAFE 21 0031", ["POS B"]),
+        ("POS A = Cafe 21", "POS B = Cafe 99", "CAFE 21 0031", ["POS B"]),
+        ("CAFE 21", "CAFE 99", "CAFE 21 0031", ["CAFE 99"]),
+        ("POS A = Cafe 99", "CINEMA", "CAFE 21 0031", None),
+        ("GREENLEAF MARKET 118", "CINEMA", "Greenleaf Market 204", ["CINEMA"]),
+        # The name says the first one, the text says the second one.
+        ("CAFE 21 4001", "CARD PURCHASE", "CARD PURCHASE = Cafe 21", None),
+        ("CAFE 21 4001", "CINEMA", "CARD PURCHASE = Cafe 21", ["CINEMA"]),
+        # A text that is only the name is as good as the name.
+        ("CAFE", "CAFE 21", "CARD PURCHASE = Cafe", ["CAFE 21"]),
+        ("CAFE 21", "CAFE", "CARD PURCHASE = Cafe 21", ["CAFE"]),
+        # Only a number is different, and the final row has neither. It can be two shops.
+        ("PAYPAL *1", "PAYPAL *2", "PAYPAL *3", None),
+        ("CAFE 4001", "CAFE 21", "CARD PURCHASE", None),
+        ("PAYPAL *1", "PAYPAL *2", "PAYPAL *1", ["PAYPAL *2"]),
+        # One text with a number less is not more alike.
+        ("PAYPAL *1 = Lemon", "PAYPAL = Plum", "PAYPAL *3", None),
+    ],
+)
+def test_a_text_is_compared_with_all_its_letters_and_numbers(
+    money, send, first, second, final, left, turned
+):
+    def read(text, day):
+        description, _, name = text.partition(" = ")
+        named = {"merchant": name} if name else {}
+        return {"description": description, "date": f"2026-12-{day}"} | named
+
+    pending = [read(first, "10"), read(second, "09")]
+    send("Visa", *[row | {"status": "pending"} for row in pending][::turned])
+    assert send("Visa", read(final, "11"))["recorded"] == 1
+    both = [row["description"] for row in pending]
+    assert sorted(item["row"]["description"] for item in checks(money)) == sorted(left or both)
+
+
+@pytest.mark.parametrize("turned", [(1, 1), (1, -1), (-1, 1), (-1, -1)])
+def test_a_final_row_makes_room_when_only_that_gives_every_row_its_own(money, send, turned):
+    """POS B is too late for the cinema. So POS A, of the same day as the bakery, was the cinema."""
+    pending = [{"description": "Cinema", "date": "2026-12-05"}, {"description": "Bakery"}]
+    send("Visa", *[row | {"status": "pending"} for row in pending][:: turned[0]])
+    final = [{"description": "POS A"}, {"description": "POS B", "date": "2026-12-14"}]
+    assert send("Visa", *final[:: turned[1]])["recorded"] == 2
+    assert checks(money) == []
+
+
+@pytest.mark.parametrize("turned", [1, -1])
+def test_a_row_that_is_not_clear_by_its_text_does_not_go_by_its_amount(money, send, turned):
+    """Two of the three of PayPal are final, and nothing says which two."""
+    pending = [
+        {"description": "PAYPAL *1", "date": "2026-12-20"},
+        {"description": "PAYPAL *2", "date": "2026-12-12"},
+        {"description": "PAYPAL *3", "date": "2026-12-11", "merchant": "Lemon"},
+        {"description": "Cinema", "amount": "300"},
+    ]
+    send("Visa", *[row | {"status": "pending"} for row in pending][::turned])
+    final = [{"description": "PAYPAL *8"}, {"description": "PAYPAL *9", "date": "2026-12-19"}]
+    assert send("Visa", *final, {"description": "POS", "amount": "300"})["recorded"] == 3
+    left = {item["row"]["description"]: item["row"].get("merchant") for item in checks(money)}
+    assert left == {"PAYPAL *1": None, "PAYPAL *2": None, "PAYPAL *3": "Lemon"}
+
+
+@pytest.mark.parametrize("turned", [1, -1])
+def test_a_sure_row_goes_and_the_rows_behind_it_stay_when_they_are_not_clear(money, send, turned):
+    """PAYPAL *1 is one of the two final rows. The other one can be *3 or Plum."""
+    pending = [
+        {"description": "PAYPAL *3"},
+        {"description": "PAYPAL *1", "date": "2026-12-11"},
+        {"description": "PAYPAL *2", "date": "2026-12-12", "merchant": "Plum"},
+    ]
+    send("Visa", *[row | {"status": "pending"} for row in pending][::turned])
+    final = [{"description": "PAYPAL *1", "merchant": "Lemon"}, {"description": "PAYPAL *1"}]
+    assert send("Visa", *[row | {"date": "2026-12-13"} for row in final])["recorded"] == 2
+    left = {item["row"]["description"] for item in checks(money)}
+    assert left == {"PAYPAL *2", "PAYPAL *3"}
+
+
+@pytest.mark.parametrize("turned", [1, -1])
+def test_a_shop_with_two_final_rows_leaves_the_other_shop_alone(money, send, turned):
+    """The second final row is the card's own, so it says nothing about Lemon."""
+    pending = [
+        {"description": "CARD *1", "date": "2026-12-16", "merchant": "Plum"},
+        {"description": "PAYPAL *2", "merchant": "Plum"},
+        {"description": "PAYPAL *3", "date": "2026-12-13", "merchant": "Lemon"},
+    ]
+    send("Visa", *[row | {"status": "pending"} for row in pending][::turned])
+    final = [pending[0], {"description": "CARD *4", "date": "2026-12-20"}]
+    assert send("Visa", *final)["recorded"] == 2
+    assert [item["row"]["merchant"] for item in checks(money)] == ["Lemon"]
+
+
+def test_a_row_with_its_own_final_row_goes_whatever_is_unclear_about_the_others(money, send):
+    shops = ("Bakery", "Cinema", "Kiosk")
+    send("Visa", *[{"status": "pending", "description": shop} for shop in shops])
+    assert send("Visa", *[{"description": "Bakery", "merchant": "Bakery"}] * 2)["recorded"] == 2
+    assert {item["row"]["description"] for item in checks(money)} == {"Cinema", "Kiosk"}
+
+
 def test_an_old_statement_leaves_newer_pending_rows(money, send):
     send("Visa", {"status": "pending", "amount": "300", "date": "2026-12-24"})
     november = {"from": "2026-11-01", "to": "2026-11-30"}

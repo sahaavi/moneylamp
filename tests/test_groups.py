@@ -355,6 +355,101 @@ def test_a_statement_row_answers_the_question(flat, make_agent):
     all_even()
 
 
+def test_what_one_person_paid_never_clears_what_another_one_paid(flat, make_agent):
+    def send(payer, **more):
+        row = {"date": "2026-02-12", "description": "Hotel", "amount": "90"} | more
+        agent("log_transactions", rows=[row | {"split": {"paid_by": payer}}])
+        return len(flat.robin.get("checks")["checks"])
+
+    agent = make_agent()
+    assert send("Sam", status="pending") == 1
+    assert send("Mia") == 1
+    assert send("Sam", if_duplicate="keep") == 0
+
+
+UNKNOWN = {"kind": "income", "from_account": None, "description": "E-TRANSFER 0055"}
+
+
+@pytest.mark.parametrize("turned", [1, -1])
+@pytest.mark.parametrize(
+    ("other", "final", "left"),
+    [
+        ({"person": "Mia"}, {"person": "sam"}, ("Flat", "Mia")),
+        ({"person": "Mia"}, {"person": "Mia"}, ("Flat", "Sam")),
+        ({"person": "Sam", "from_account": "Trip"}, {"person": "Sam"}, ("Trip", "Sam")),
+        # Not known yet who sent it. The final row says it, so it is the other one.
+        (UNKNOWN, {"person": "Sam"}, (None, None)),
+        (UNKNOWN, {"person": "Sam", "description": "E-TRANSFER 0055"}, (None, None)),
+    ],
+)
+def test_a_repayment_clears_only_the_one_of_that_person_in_that_group(
+    flat, make_agent, other, final, left, turned
+):
+    def send(*rows):
+        given = {"description": "E-TRANSFER", "amount": "90", "kind": "transfer"}
+        given |= {"from_account": "Flat", "date": "2026-02-10"}
+        agent("log_transactions", account="Chequing", rows=[given | row for row in rows])
+
+    flat.robin.post("groups", {"name": "Trip", "people": ["Sam"]})
+    agent = make_agent()
+    pending = [{"person": "Sam", "date": "2026-02-09"}, other]
+    send(*[row | {"status": "pending"} for row in pending][::turned])
+    send(final)
+    (check,) = flat.robin.get("checks")["checks"]
+    assert (check["row"].get("from_account"), check["row"].get("person")) == left
+
+
+@pytest.mark.parametrize("turned", [1, -1])
+def test_what_is_split_with_one_group_never_clears_what_is_split_with_another(
+    flat, make_agent, turned
+):
+    def send(*rows):
+        hotel = {"date": "2026-02-10", "description": "Hotel", "amount": "90"}
+        agent("log_transactions", account="Chequing", rows=[hotel | row for row in rows])
+
+    flat.robin.post("groups", {"name": "Trip", "people": ["Alex"]})
+    agent = make_agent()
+    pending = [{"split": {"group": "Flat"}, "date": "2026-02-09"}, {"split": {"group": "Trip"}}]
+    send(*[row | {"status": "pending"} for row in pending][::turned])
+    send({"split": {"group": "Flat"}})
+    (check,) = flat.robin.get("checks")["checks"]
+    assert check["row"]["split"]["parts"].keys() == {"me", "Alex"}
+
+
+@pytest.mark.parametrize("turned", [1, -1])
+@pytest.mark.parametrize("pending", [{}, {"person": "Sam"}])
+@pytest.mark.parametrize("final", [{}, {"person": "Sam"}])
+def test_the_only_other_person_of_a_group_need_not_be_named(
+    flat, make_agent, pending, final, turned
+):
+    def send(*rows):
+        agent("log_transactions", account="Chequing", rows=[{"amount": "10"} | row for row in rows])
+
+    flat.robin.post("groups", {"name": "Trip", "people": ["Sam"]})
+    agent = make_agent()
+    sent = {"kind": "transfer", "from_account": "Trip"}
+    repaid = {"date": "2026-12-09", "description": "E-TRANSFER"} | sent | pending
+    income = {"date": "2026-12-10", "description": "E-TRANSFER 0055", "kind": "income"}
+    send(*[row | {"status": "pending"} for row in (repaid, income)][::turned])
+    send({"date": "2026-12-10", "description": "E-TRANSFER 0055"} | sent | final)
+    (check,) = flat.robin.get("checks")["checks"]
+    assert (check["row"]["kind"], check["row"]["date"]) == ("income", "2026-12-10")
+
+
+@pytest.mark.parametrize("split", [None, {"group": "Flat"}])
+def test_a_final_row_that_names_no_group_says_nothing_about_it(flat, make_agent, split):
+    def send(*rows):
+        given = {"date": "2026-02-10", "amount": "90"}
+        agent("log_transactions", account="Chequing", rows=[given | row for row in rows])
+        return {item["row"]["description"] for item in flat.robin.get("checks")["checks"]}
+
+    agent = make_agent()
+    shared = {"description": "Bakery", "split": {"group": "Flat"}, "status": "pending"}
+    assert len(send({"description": "Cinema", "status": "pending"}, shared)) == 2
+    left = send({"description": "POS 7"} | ({"split": split} if split else {}))
+    assert left == ({"Cinema"} if split else {"Cinema", "Bakery"})
+
+
 def test_an_agent_splits_a_statement_in_one_call(flat, make_agent):
     agent = make_agent()
     group = agent("get_overview")["groups"][0]
