@@ -32,7 +32,7 @@ from moneylamp.book.matching import Known, Row, day_of, now_final, with_keys
 from moneylamp.book.models import Account, Action, Book, Entry, HeldRow, Posting
 from moneylamp.book.money import show, to_minor
 from moneylamp.book.setup import today
-from moneylamp.book.splits import SplitInput, someone_else_paid, tidy_split
+from moneylamp.book.splits import SplitInput, settled_with, someone_else_paid, tidy_split
 from moneylamp.problems import Problem
 
 Why = HeldRow.Why
@@ -187,6 +187,8 @@ def _tidied(
     if row.other_amount is not None:
         other = next(one for one in draft.sides if one.account not in (None, side.account))
         tidy["other_amount"] = show(abs(other.amount), other.currency)
+    if row.person is not None:
+        tidy["person"] = settled_with(draft.shares, draft.paid_by_id, lookup)
     if row.split is not None:
         tidy["split"] = tidy_split(draft.shares, draft.group_id, draft.paid_by_id, lookup)
     return tidy

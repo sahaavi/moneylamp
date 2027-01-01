@@ -138,6 +138,12 @@ def tidy_split(parts: tuple[Part, ...], group: int, payer: int, lookup: Lookup) 
     return {"group": me.account_id, "paid_by": names[payer]} | shares
 
 
+def settled_with(parts: tuple[Part, ...], payer: int, lookup: Lookup) -> str:
+    """The other person of a repayment, by name."""
+    both = Member.objects.filter(pk__in=[payer, parts[0].member])
+    return both.exclude(account__book=lookup.book).get().name
+
+
 def someone_else_paid(data: SplitInput, lookup: Lookup) -> Account | None:
     """Then nothing moved on an own account, only on the one of the group, which this gives."""
     if data.paid_by is None:
