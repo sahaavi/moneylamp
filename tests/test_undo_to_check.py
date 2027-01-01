@@ -1,0 +1,207 @@
+"""Undo also takes back what a step did to the rows under To check."""
+
+import pytest
+
+from moneylamp.book.models import Action
+
+pytestmark = pytest.mark.django_db
+UNSURE = {"sure": False, "question": "Which card?"}
+MOVE = {"kind": "transfer", "amount": "500"}
+
+
+@pytest.fixture
+def money(api):
+    start = {"as_of": "2026-12-01"}
+    api.post("accounts", {"name": "Chequing", "balance": "3000"} | start)
+    api.post("accounts", {"name": "Visa", "kind": "card", "balance": "240"} | start)
+    return api
+
+
+@pytest.fixture
+def agent(money, make_agent):
+    return make_agent()
+
+
+def send(agent, *rows, account="Visa", **more):
+    rows = [{"description": "Shop", "amount": "10", "date": "2026-12-10"} | row for row in rows]
+    return agent("log_transactions", account=account, rows=rows, **more)
+
+
+def checks(money):
+    """Everything a person sees under To check, in its order."""
+    return money.get("checks")["checks"]
+
+
+def names(money):
+    return sorted(check["row"]["description"] for check in checks(money))
+
+
+def recorded(money):
+    entries = money.get("entries")["entries"]
+    return sorted(entry["bank_text"] for entry in entries if entry["kind"] != "opening")
+
+
+def add(money, *rows, **more):
+    ids = [check["id"] for check in rows]
+    return money.post("checks/answer", {"ids": ids, "answer": "record"} | more)["action"]
+
+
+def skip(money, *rows):
+    money.post("checks/answer", {"ids": [check["id"] for check in rows], "answer": "skip"})
+
+
+def undo(money, action):
+    return money.post(f"actions/{action}/undo")["action"]
+
+
+def check_undo_and_back(money, step, before):
+    """Undo, the undo of the undo, and undo again: each time exactly what was there."""
+    after = (checks(money), recorded(money))
+    for _ in range(2):
+        undone = undo(money, step)
+        assert (checks(money), recorded(money)) == before
+        undo(money, undone)
+        assert (checks(money), recorded(money)) == after
+    undo(money, step)
+    assert (checks(money), recorded(money)) == before
+
+
+@pytest.mark.parametrize("changes", [None, {"amount": "12", "merchant": "Lemon", "note": "x"}])
+def test_an_added_row_waits_again_after_undo(money, agent, changes):
+    send(agent, UNSURE | {"description": "SQ *LMN 4471"}, UNSURE | {"description": "Cinema"})
+    before = (checks(money), recorded(money))
+    step = add(money, before[0][1], changes=changes)
+    assert (names(money), recorded(money)) == (["Cinema"], ["SQ *LMN 4471"])
+    check_undo_and_back(money, step, before)
+
+
+def test_all_added_rows_wait_again_after_undo(money, make_agent):
+    agent = make_agent("ask")
+    shops = [{"description": f"Shop {number}", "amount": f"{number}1"} for number in range(1, 4)]
+    send(agent, *shops)
+    # Two rows of one move become one entry.
+    send(agent, MOVE | {"to_account": "Visa", "description": "TO VISA"}, account="Chequing")
+    send(agent, MOVE | {"from_account": "Chequing", "description": "PAYMENT"})
+    before = (checks(money), recorded(money))
+    assert len(before[0]) == 5
+    step = add(money, *before[0])
+    assert (checks(money), len(recorded(money))) == ([], 4)
+    check_undo_and_back(money, step, before)
+
+
+@pytest.mark.parametrize(
+    "statement", [{}, {"statement": {"from": "2026-12-01", "to": "2026-12-26"}}]
+)
+def test_a_pending_row_waits_again_when_its_final_row_is_undone(money, agent, statement):
+    send(agent, {"description": "Parking lot", "status": "pending"}, UNSURE | {"amount": "11"})
+    before = (checks(money), recorded(money))
+    step = send(agent, {"description": "PARKING LOT 7", "date": "2026-12-12"}, **statement)
+    assert (names(money), recorded(money)) == (["Shop"], ["PARKING LOT 7"])
+    check_undo_and_back(money, step["undo_id"], before)
+
+
+def test_undo_takes_away_what_the_same_call_asked(money, agent):
+    card_b = UNSURE | {"description": "Wrong card B", "amount": "72.22"}
+    done = send(agent, {"description": "Wrong card A", "amount": "71.11"}, card_b)
+    after = (checks(money), recorded(money))
+    assert (names(money), recorded(money)) == (["Wrong card B"], ["Wrong card A"])
+    undone = agent("undo", undo_id=done["undo_id"])
+    assert (checks(money), recorded(money)) == ([], [])
+    agent("undo", undo_id=undone["undo_id"])
+    assert (checks(money), recorded(money)) == after
+    check_undo_and_back(money, done["undo_id"], ([], []))
+
+
+def test_undo_leaves_what_the_person_answered_since(money, agent):
+    rows = [UNSURE | {"description": shop, "amount": "20"} for shop in ("Add", "Skip", "Open")]
+    done = send(agent, {}, *[row | {"amount": f"2{n}"} for n, row in enumerate(rows)])
+    waiting = {check["row"]["description"]: check for check in checks(money)}
+    add(money, waiting["Add"])
+    skip(money, waiting["Skip"])
+    undone = undo(money, done["undo_id"])
+    assert (checks(money), recorded(money)) == ([], ["Add"])
+    undo(money, undone)
+    assert (names(money), recorded(money)) == (["Open"], ["Add", "Shop"])
+    # The skipped row stays known.
+    assert "already_there" in send(agent, rows[1] | {"amount": "21"})
+
+
+def test_undo_leaves_a_question_that_another_call_asked_too(money, agent):
+    wrong = send(agent, UNSURE | {"amount": "20"}, {"description": "Wrong"})
+    send(agent, UNSURE | {"amount": "20"}, {"description": "Right", "amount": "30"})
+    before = checks(money)
+    undo(money, wrong["undo_id"])
+    assert (checks(money), recorded(money)) == (before, ["Right"])
+
+
+def test_a_row_that_an_agent_skipped_waits_again_after_undo(money, agent):
+    money.post("entries", {"amount": "10", "account": "Visa", "date": "2026-12-10"})
+    send(agent, {})
+    before = (checks(money), recorded(money))
+    assert before[0][0]["why"] == "duplicate"
+    done = send(agent, {"if_duplicate": "skip"}, {"description": "Cinema", "amount": "30"})
+    assert checks(money) == []
+    check_undo_and_back(money, done["undo_id"], before)
+
+
+def test_a_row_that_was_recorded_again_does_not_come_back(money, agent):
+    send(agent, UNSURE)
+    step = add(money, *checks(money))
+    money.delete(f"entries/{money.get('entries')['entries'][0]['id']}")
+    send(agent, {})
+    undo(money, step)
+    assert (checks(money), recorded(money)) == ([], ["Shop"])
+
+
+def test_a_pending_row_does_not_come_back_when_its_final_row_was_recorded_again(money, agent):
+    shops = ("Parking lot", "Cinema")
+    send(agent, *[{"description": shop, "status": "pending"} for shop in shops])
+    done = send(agent, *[{"description": f"{shop} 7", "if_duplicate": "keep"} for shop in shops])
+    assert (checks(money), recorded(money)) == ([], ["Cinema 7", "Parking lot 7"])
+    for entry in money.get("entries")["entries"]:
+        money.delete(f"entries/{entry['id']}")
+    send(agent, {"description": "Parking lot 7"})
+    undo(money, done["undo_id"])
+    assert (names(money), recorded(money)) == (["Cinema"], ["Parking lot 7"])
+
+
+def test_a_pending_row_that_the_person_added_does_not_come_back(money, agent):
+    pending = {"description": "Parking lot", "status": "pending"}
+    send(agent, pending)
+    done = send(agent, {"description": "Parking lot 7"})
+    send(agent, pending)
+    add(money, *checks(money))
+    undo(money, done["undo_id"])
+    assert (checks(money), recorded(money)) == ([], ["Parking lot"])
+
+
+def test_a_row_that_undo_records_again_does_not_wait_too(money, agent):
+    send(agent, UNSURE)
+    step = add(money, *checks(money))
+    undone = undo(money, step)
+    send(agent, UNSURE)  # the same row once more, as a new question
+    again = undo(money, undone)
+    assert (checks(money), recorded(money)) == ([], ["Shop"])
+    undo(money, again)
+    assert (names(money), recorded(money)) == (["Shop"], [])
+
+
+def test_undoing_a_deletion_ends_the_question_about_that_row(money, agent):
+    send(agent, UNSURE)
+    step = add(money, *checks(money))
+    gone = money.delete(f"entries/{money.get('entries')['entries'][0]['id']}")
+    undo(money, step)
+    assert (names(money), recorded(money)) == (["Shop"], [])
+    undo(money, gone["action"])
+    assert (checks(money), recorded(money)) == ([], ["Shop"])
+
+
+def test_a_step_from_an_older_version_can_be_undone(money, agent):
+    """It does not know what it did to the waiting rows, so these stay as they are."""
+    send(agent, UNSURE)
+    step = add(money, *checks(money))
+    done = send(agent, {"amount": "30"}, UNSURE | {"amount": "40"})
+    Action.objects.update(rows_taken=[], rows_asked=[])
+    undo(money, step)
+    undo(money, done["undo_id"])
+    assert ([check["row"]["amount"] for check in checks(money)], recorded(money)) == (["40.00"], [])

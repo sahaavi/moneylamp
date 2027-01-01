@@ -9,6 +9,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from django.db import transaction
+from django.db.models import Q
 from pydantic import Field
 
 from moneylamp.book import ledger, questions
@@ -285,19 +286,22 @@ def _sort(book: Book, rows: Sequence[Row], *, ask_first: bool, decided: bool = F
     return result
 
 
-def _drop_old_pending(book: Book, found: Sorted, statement: StatementInput | None) -> None:
-    """A pending row goes when its final row arrives, or when its days are on a statement."""
+def _old_pending(book: Book, found: Sorted, statement: StatementInput | None) -> dict[int, str]:
+    """A pending row goes when its final row arrives, or when its days are on a statement.
+
+    With the key of its final row, when that one is recorded now.
+    """
     final = [row for row in (*found.clear, *(row for row, _ in found.known)) if not row.pending]
     accounts = {row.account.pk for row in final}
     waiting = list(
         book.held_rows.filter(why=Why.PENDING, skipped=False, account__in=accounts).order_by("id")
     )
     gone = now_final(waiting, final)
-    on_statement = statement and statement.since and statement.until
-    for item in waiting:
-        listed = on_statement and statement.since <= day_of(item) <= statement.until
-        if listed or item in gone:
-            item.delete()
+    if statement and statement.since and statement.until:
+        listed = (i for i in waiting if statement.since <= day_of(i) <= statement.until)
+        gone = dict.fromkeys(listed, "") | gone
+    new = {row.key for row in found.clear}
+    return {item.pk: key if key in new else "" for item, key in gone.items()}
 
 
 def _save(
@@ -311,13 +315,13 @@ def _save(
     for row, posting in found.known:
         if posting:
             ledger.claim_row(posting, row.key)
-    if tidy:
-        _drop_old_pending(book, found, statement)
-    book.held_rows.filter(row_key__in=[row.key for row, _ in found.known], skipped=False).delete()
+    final = _old_pending(book, found, statement) if tidy else {}
+    known = [row.key for row, _ in found.known]
     decided = [row.key for row in found.clear]
     decided += [row.key for row, _ in (*found.held, *found.skipped)]
-    book.held_rows.filter(row_key__in=decided).delete()
-    HeldRow.objects.bulk_create(
+    old = Q(pk__in=final) | Q(row_key__in=known, skipped=False) | Q(row_key__in=decided)
+    taken = ledger.take_rows(book.held_rows.filter(old))
+    asked = HeldRow.objects.bulk_create(
         HeldRow(
             book=book,
             account=row.account,
@@ -336,7 +340,10 @@ def _save(
         return None
     changes = [Change(None, row.draft) for row in found.clear]
     about = statement.model_dump(by_alias=True) if statement else None
-    return ledger.commit(book, changes, kind=Action.Kind.ADD, by=by, statement=about)
+    action = ledger.commit(book, changes, kind=Action.Kind.ADD, by=by, statement=about)
+    taken = [row | {"final": final.get(row["id"], "")} for row in taken]
+    ledger.remember_rows(action, taken, asked)
+    return action
 
 
 def _check_statement(

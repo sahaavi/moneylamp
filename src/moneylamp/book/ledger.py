@@ -3,17 +3,27 @@
 import hashlib
 import json
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 
 from moneylamp.book import copies, stated
 from moneylamp.book.copies import Shared
 from moneylamp.book.drafts import Draft, Side, balance_draft
 from moneylamp.book.lookup import Lookup
-from moneylamp.book.models import Account, Action, Book, Entry, Member, Posting, Share, Version
+from moneylamp.book.models import (
+    Account,
+    Action,
+    Book,
+    Entry,
+    HeldRow,
+    Member,
+    Posting,
+    Share,
+    Version,
+)
 from moneylamp.book.setup import today
 from moneylamp.book.splits import Part
 from moneylamp.problems import Problem
@@ -28,6 +38,7 @@ SIDE_FIELDS = (
     "row_key",
 )
 ENTRY_FIELDS = tuple(name for name in Draft.__dataclass_fields__ if name not in {"sides", "shares"})
+ROW_FIELDS = ("id", "account_id", "row_key", "row", "why", "ask", "match_id", "by", "skipped")
 
 
 @dataclass(frozen=True)
@@ -287,6 +298,41 @@ def claim_row(posting: Posting, key: str) -> None:
     Posting.objects.filter(pk=posting.pk, row_key="").update(row_key=key)
 
 
+def take_rows(rows: QuerySet[HeldRow]) -> list[dict]:
+    """Away from "To check". The step keeps them whole, so that undo can put them back."""
+    taken = list(rows.order_by("id").values(*ROW_FIELDS))
+    rows.delete()
+    return taken
+
+
+def remember_rows(action: Action, taken: list[dict], asked: Iterable[HeldRow]) -> None:
+    action.rows_taken, action.rows_asked = taken, [[row.pk, row.skipped] for row in asked]
+    action.save(update_fields=["rows_taken", "rows_asked"])
+
+
+def _undo_rows(book: Book, action: Action, undone: Action) -> None:
+    """Take away what the action asked, unless it is answered, and put back what it took away.
+
+    What is recorded does not wait, also when it was recorded in another way since.
+    """
+    there = book.held_rows.filter(pk__in=dict(action.rows_asked))
+    now = dict(there.values_list("pk", "skipped"))
+    asked = [pk for pk, skipped in action.rows_asked if now.get(pk) == skipped]
+    again = Posting.objects.filter(entry__versions__action=undone).exclude(row_key="")
+    old = Q(pk__in=asked) | Q(row_key__in=again.values("row_key"), skipped=False)
+    taken = take_rows(book.held_rows.filter(old))
+    keys = {key for row in action.rows_taken for key in (row["row_key"], row.get("final")) if key}
+    recorded = Posting.objects.filter(entry__book=book, row_key__in=keys)
+    settled = set(recorded.values_list("row_key", flat=True))
+    waiting = set(book.held_rows.filter(row_key__in=keys).values_list("row_key", flat=True))
+    back = HeldRow.objects.bulk_create(
+        HeldRow(book=book, **{name: row[name] for name in ROW_FIELDS})
+        for row in action.rows_taken
+        if row["row_key"] not in waiting and settled.isdisjoint((row["row_key"], row.get("final")))
+    )
+    remember_rows(undone, taken, back)
+
+
 @transaction.atomic
 def undo(book: Book, action_id: int, *, by: str) -> Action:
     """Put back what an action changed. Undoing the same action again does nothing new."""
@@ -313,6 +359,7 @@ def undo(book: Book, action_id: int, *, by: str) -> Action:
             message = "This entry was changed again. Undo the later change first."
             raise Problem(message, code="changed_later", status=409)
     action.undone_by = commit(book, changes, kind=Action.Kind.UNDO, by=by)
+    _undo_rows(book, action, action.undone_by)
     action.save(update_fields=["undone_by"])
     # Undoing an undo brings the first action back, so that one can be undone again.
     book.actions.filter(undone_by=action).update(undone_by=None)
