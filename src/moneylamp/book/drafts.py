@@ -118,9 +118,14 @@ class Draft:
         return replace(self, sides=tuple(replace(side, row_key="") for side in self.sides))
 
 
+def plain(text: str) -> str:
+    """Only the words and numbers, in small letters."""
+    return " ".join(re.sub(r"[^\w\s]|_", " ", text.lower()).split())
+
+
 def merchant_key(text: str) -> str:
     """'GREENLEAF MARKET #118' and 'Greenleaf Market 204' are the same shop."""
-    words = re.sub(r"[^\w\s]|_", " ", text.lower()).split()
+    words = plain(text).split()
     kept = [word for word in words if not re.search(r"\d", word)]
     return " ".join(kept or words)[:120]
 

@@ -163,11 +163,11 @@ def test_the_order_of_the_rows_changes_nothing(money, send, pending, left, turne
         ("PAYPAL*1 09 Lemon", "PAYPAL*2 10 Plum", "PAYPAL*2 11", ["PAYPAL*1"]),
         ("PAYPAL*1 09 Lemon", "PAYPAL*2 10 Lemon", "PAYPAL*3 11", ["PAYPAL*2"]),
         ("PAYPAL*1 09", "PAYPAL*2 10 Lemon", "PAYPAL*3 11", ["PAYPAL*1", "PAYPAL*2"]),
-        # The very same text says more than a text that is only alike, whatever the name.
+        # The very same text says more than a text that is only alike.
         ("PAYPAL*1 09", "PAYPAL*2 10 Lemon", "PAYPAL*2 11", ["PAYPAL*1"]),
-        ("PAYPAL*1 10 Lemon", "PAYPAL*2 09", "PAYPAL*1 11 Cafe", ["PAYPAL*2"]),
-        # Without a number it can be of any shop, so two different names say more.
-        ("PAYPAL 09 Lemon", "POS*7 10", "PAYPAL 11 Plum", ["PAYPAL", "POS*7"]),
+        # Two different names are two shops, also with the same text.
+        ("PAYPAL*1 09 Lemon", "POS*7 10", "PAYPAL*1 11 Plum", ["PAYPAL*1", "POS*7"]),
+        ("PAYPAL*1 09 Lemon", "PAYPAL*2 10", "PAYPAL*1 11 Plum", ["PAYPAL*1", "PAYPAL*2"]),
     ],
 )
 def test_a_text_that_many_shops_share_is_not_a_shop(
@@ -181,6 +181,28 @@ def test_a_text_that_many_shops_share_is_not_a_shop(
     send("Visa", *[read(text) | {"status": "pending"} for text in (first, second)][::turned])
     send("Visa", read(final))
     assert sorted(item["row"]["description"] for item in checks(money)) == left
+
+
+@pytest.mark.parametrize("turned", [1, -1])
+@pytest.mark.parametrize("names", [("Cafe 21", "Cafe 99"), ("A1 Pizza", "B2 Pizza")])
+@pytest.mark.parametrize(
+    ("final", "left"),
+    [
+        (lambda name: {"description": "POS C", "merchant": name}, 1),
+        (lambda name: {"description": name.upper()}, 1),
+        (lambda name: {"description": "CARD PURCHASE"}, 2),
+    ],
+)
+def test_a_number_in_the_name_of_a_shop_belongs_to_the_name(
+    money, send, names, final, left, turned
+):
+    pending = [
+        {"description": "POS A", "merchant": names[0]},
+        {"description": "POS B", "merchant": names[1], "date": "2026-12-09"},
+    ]
+    send("Visa", *[row | {"status": "pending"} for row in pending][::turned])
+    assert send("Visa", final(names[0]) | {"date": "2026-12-11"})["recorded"] == 1
+    assert sorted(item["row"]["merchant"] for item in checks(money)) == sorted(names[-left:])
 
 
 @pytest.mark.parametrize("turned", [(1, 1), (1, -1), (-1, 1), (-1, -1)])

@@ -1,13 +1,12 @@
 """Finds out whether a statement row is already recorded."""
 
 import hashlib
-import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
-from moneylamp.book.drafts import Draft, Side, merchant_key
+from moneylamp.book.drafts import Draft, Side, merchant_key, plain
 from moneylamp.book.models import Account, Book, Entry, HeldRow, Posting
 
 SAME_DAYS = 3
@@ -286,8 +285,13 @@ def _split(row: dict) -> tuple:
     return split.get("group"), split.get("paid_by")
 
 
+def _name(row: dict) -> str:
+    """A number in a name belongs to it: Cafe 21 is not Cafe 99. In a text it can be anything."""
+    return plain(row.get("merchant") or "")
+
+
 def _shop(row: dict) -> str:
-    return merchant_key(row.get("merchant") or row["description"])
+    return _name(row) or merchant_key(row["description"])
 
 
 def _kind(row: dict) -> tuple:
@@ -295,23 +299,28 @@ def _kind(row: dict) -> tuple:
     return _move(row) if any(_move(row)) else _shop(row), *_split(row)
 
 
-def _likeness(one: dict, other: dict) -> tuple[int, bool]:
+def _likeness(pending: dict, final: dict) -> tuple[int, bool]:
     """How much says that two rows of the same money are the same purchase or move."""
-    return _same_name(one, other), any(_split(one)) and _split(one) == _split(other)
+    same_split = any(_split(pending)) and _split(pending) == _split(final)
+    return _same_shop(pending, final), same_split
 
 
-def _same_name(one: dict, other: dict) -> int:
-    if any(_move(one)) and _move(one) == _move(other):
+def _same_shop(pending: dict, final: dict) -> int:
+    if any(_move(pending)) and _move(pending) == _move(final):
         return NAME
-    named = [bool(row.get("merchant")) for row in (one, other)]
-    if any(named) and _shop(one) == _shop(other):
-        return NAME
-    text, other_text = one["description"], other["description"]
-    # "PAYPAL" can be of many shops, but the same number is hardly ever in the text of two.
-    if text == other_text and (not all(named) or re.search(r"\d", text)):
+    name, final_name = _name(pending), _name(final)
+    if name and final_name:
+        return NAME if name == final_name else NOTHING
+    text, final_text = pending["description"], final["description"]
+    if text == final_text:
         return TEXT
-    alike = not all(named) and merchant_key(text) == merchant_key(other_text)
-    return SIMILAR_TEXT if alike else NOTHING
+    known, unnamed = (name, final_text) if name else (final_name, text)
+    if known and known in (plain(unnamed), merchant_key(unnamed)):
+        return TEXT
+    # A final row with a name that the other text does not show: then a text that is only alike is
+    # of who took the payment, such as "PAYPAL", and says nothing about the shop.
+    alike = merchant_key(final_text) in (merchant_key(text), merchant_key(name or text))
+    return SIMILAR_TEXT if alike and not final_name else NOTHING
 
 
 def _differences(item: HeldRow, data: dict) -> tuple[bool, bool]:

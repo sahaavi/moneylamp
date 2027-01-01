@@ -416,6 +416,26 @@ def test_what_is_split_with_one_group_never_clears_what_is_split_with_another(
     assert check["row"]["split"]["parts"].keys() == {"me", "Alex"}
 
 
+@pytest.mark.parametrize("turned", [1, -1])
+@pytest.mark.parametrize("pending", [{}, {"person": "Sam"}])
+@pytest.mark.parametrize("final", [{}, {"person": "Sam"}])
+def test_the_only_other_person_of_a_group_need_not_be_named(
+    flat, make_agent, pending, final, turned
+):
+    def send(*rows):
+        agent("log_transactions", account="Chequing", rows=[{"amount": "10"} | row for row in rows])
+
+    flat.robin.post("groups", {"name": "Trip", "people": ["Sam"]})
+    agent = make_agent()
+    sent = {"kind": "transfer", "from_account": "Trip"}
+    repaid = {"date": "2026-12-09", "description": "E-TRANSFER"} | sent | pending
+    income = {"date": "2026-12-10", "description": "E-TRANSFER 0055", "kind": "income"}
+    send(*[row | {"status": "pending"} for row in (repaid, income)][::turned])
+    send({"date": "2026-12-10", "description": "E-TRANSFER 0055"} | sent | final)
+    (check,) = flat.robin.get("checks")["checks"]
+    assert (check["row"]["kind"], check["row"]["date"]) == ("income", "2026-12-10")
+
+
 @pytest.mark.parametrize("split", [None, {"group": "Flat"}])
 def test_a_final_row_that_names_no_group_says_nothing_about_it(flat, make_agent, split):
     def send(*rows):

@@ -187,7 +187,8 @@ def _tidied(
     if row.other_amount is not None:
         other = next(one for one in draft.sides if one.account not in (None, side.account))
         tidy["other_amount"] = show(abs(other.amount), other.currency)
-    if row.person is not None:
+    if draft.kind == Entry.Kind.TRANSFER and draft.group_id is not None:
+        # Also when it was left out, because there is only one other person.
         tidy["person"] = settled_with(draft.shares, draft.paid_by_id, lookup)
     if row.split is not None:
         tidy["split"] = tidy_split(draft.shares, draft.group_id, draft.paid_by_id, lookup)
