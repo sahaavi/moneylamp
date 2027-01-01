@@ -328,8 +328,11 @@ def _take_back(book: Book, asked: dict[int, dict]) -> list[int]:
     found = []
     for item in book.held_rows.filter(pk__in=asked):
         skipped, entry = asked[item.pk]["skipped"], asked[item.pk]["same_as"]
+        if item.skipped != skipped:
+            continue
+        recorded = Posting.objects.filter(row_key=item.row_key).exists()
         same = Posting.objects.filter(entry=entry, account=item.account_id, row_key="")
-        if item.skipped == skipped and (not entry or same.update(row_key=item.row_key)):
+        if not entry or recorded or same.update(row_key=item.row_key):
             found.append(item.pk)
     return found
 
@@ -355,7 +358,8 @@ def _undo_rows(book: Book, action: Action, undone: Action) -> None:
     recorded = set(there.values_list("row_key", flat=True))
     waiting = set(book.held_rows.filter(row_key__in=keys).values_list("row_key", flat=True))
     back, later = {}, []
-    for row in action.rows_taken:
+    # The step can hold two versions of a row. The newest one comes back.
+    for row in sorted(action.rows_taken, key=lambda row: row["id"]):
         if not recorded.isdisjoint((row["row_key"], row["final"])):
             later.append(row)
         elif row["row_key"] not in waiting:
@@ -364,7 +368,8 @@ def _undo_rows(book: Book, action: Action, undone: Action) -> None:
         HeldRow(book=book, **{name: row[name] for name in ROW_FIELDS}) for row in back.values()
     )
     remember_rows(undone, taken, back.values())
-    pass_on(book, later)
+    # A question asked in the meantime ends too when its entry is back. It belongs to that step.
+    pass_on(book, later + [row for row in taken if row["id"] not in asked])
 
 
 @transaction.atomic

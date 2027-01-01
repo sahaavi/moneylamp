@@ -105,8 +105,10 @@ class Draft:
         )
 
     def with_row_keys_of(self, other: Self | None) -> Self:
-        draft = self
-        for side in other.sides if other else ():
+        if other is None:
+            return self
+        draft = replace(self, sides=tuple(replace(side, row_key="") for side in self.sides))
+        for side in other.sides:
             if side.row_key:
                 draft = draft.with_row_key(side.row_key, side.account)
         return draft

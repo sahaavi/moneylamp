@@ -289,7 +289,7 @@ def _sort(book: Book, rows: Sequence[Row], *, ask_first: bool, decided: bool = F
 def _old_pending(book: Book, found: Sorted, statement: StatementInput | None) -> dict[int, str]:
     """A pending row goes when its final row arrives, or when its days are on a statement.
 
-    With the key of its final row, when that one is recorded now.
+    With the key of its final row, when there is one.
     """
     final = [row for row in (*found.clear, *(row for row, _ in found.known)) if not row.pending]
     accounts = {row.account.pk for row in final}
@@ -300,8 +300,15 @@ def _old_pending(book: Book, found: Sorted, statement: StatementInput | None) ->
     if statement and statement.since and statement.until:
         listed = (i for i in waiting if statement.since <= day_of(i) <= statement.until)
         gone = dict.fromkeys(listed, "") | gone
-    new = {side.row_key for row in found.clear for side in row.draft.sides}
-    return {item.pk: key if key in new else "" for item, key in gone.items()}
+    return {item.pk: key for item, key in gone.items()}
+
+
+def _same_again(asked: list[HeldRow], before: dict[str, dict]) -> bool:
+    names = ("row", "why", "ask", "by")
+    return all(
+        row.row_key in before and all(getattr(row, n) == before[row.row_key][n] for n in names)
+        for row in asked
+    )
 
 
 def _save(
@@ -326,12 +333,13 @@ def _save(
         row | {"final": final.get(row["id"], ""), "same_as": same.get(row["row_key"])}
         for row in ledger.take_rows(book.held_rows.filter(old))
     ]
-    ledger.pass_on(book, [row for row in taken if row["same_as"]])
-    # A call that records nothing is no step of its own. What it asks again stays the old question.
-    ids = {} if found.clear else {row["row_key"]: row["id"] for row in taken}
-    asked = HeldRow.objects.bulk_create(
+    # Rows that went because of an entry from an earlier step come back with that step too.
+    new = {side.row_key for row in found.clear for side in row.draft.sides}
+    early = [row for row in taken if row["same_as"] or row["final"] and row["final"] not in new]
+    ledger.pass_on(book, early)
+    taken = [row | {"final": row["final"] if row["final"] in new else ""} for row in taken]
+    asked = [
         HeldRow(
-            pk=ids.get(row.key),
             book=book,
             account=row.account,
             row_key=row.key,
@@ -344,7 +352,13 @@ def _save(
         )
         for group, skipped in ((found.held, False), (found.skipped, True))
         for row, doubt in group
-    )
+    ]
+    before = {row["row_key"]: row for row in taken}
+    # The same call sent twice is no step of its own: its questions stay those of the first.
+    if not found.clear and _same_again(asked, before):
+        for row in asked:
+            row.pk = before[row.row_key]["id"]
+    HeldRow.objects.bulk_create(asked)
     if not found.clear:
         return None
     changes = [Change(None, row.draft) for row in found.clear]
