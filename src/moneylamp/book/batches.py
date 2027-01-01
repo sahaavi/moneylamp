@@ -300,7 +300,7 @@ def _old_pending(book: Book, found: Sorted, statement: StatementInput | None) ->
     if statement and statement.since and statement.until:
         listed = (i for i in waiting if statement.since <= day_of(i) <= statement.until)
         gone = dict.fromkeys(listed, "") | gone
-    new = {row.key for row in found.clear}
+    new = {side.row_key for row in found.clear for side in row.draft.sides}
     return {item.pk: key if key in new else "" for item, key in gone.items()}
 
 
@@ -312,17 +312,26 @@ def _save(
     statement: StatementInput | None = None,
     tidy: bool = True,
 ) -> Action | None:
+    same = {}
     for row, posting in found.known:
         if posting:
             ledger.claim_row(posting, row.key)
+            same[row.key] = posting.entry_id
     final = _old_pending(book, found, statement) if tidy else {}
     known = [row.key for row, _ in found.known]
     decided = [row.key for row in found.clear]
     decided += [row.key for row, _ in (*found.held, *found.skipped)]
     old = Q(pk__in=final) | Q(row_key__in=known, skipped=False) | Q(row_key__in=decided)
-    taken = ledger.take_rows(book.held_rows.filter(old))
+    taken = [
+        row | {"final": final.get(row["id"], ""), "same_as": same.get(row["row_key"])}
+        for row in ledger.take_rows(book.held_rows.filter(old))
+    ]
+    ledger.pass_on(book, [row for row in taken if row["same_as"]])
+    # A call that records nothing is no step of its own. What it asks again stays the old question.
+    ids = {} if found.clear else {row["row_key"]: row["id"] for row in taken}
     asked = HeldRow.objects.bulk_create(
         HeldRow(
+            pk=ids.get(row.key),
             book=book,
             account=row.account,
             row_key=row.key,
@@ -341,8 +350,7 @@ def _save(
     changes = [Change(None, row.draft) for row in found.clear]
     about = statement.model_dump(by_alias=True) if statement else None
     action = ledger.commit(book, changes, kind=Action.Kind.ADD, by=by, statement=about)
-    taken = [row | {"final": final.get(row["id"], "")} for row in taken]
-    ledger.remember_rows(action, taken, asked)
+    ledger.remember_rows(action, taken, [{"id": row.pk, "skipped": row.skipped} for row in asked])
     return action
 
 

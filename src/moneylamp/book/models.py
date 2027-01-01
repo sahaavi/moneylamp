@@ -343,7 +343,7 @@ class Action(models.Model):
     undone_by = models.OneToOneField(
         "self", on_delete=models.SET_NULL, null=True, related_name="undoes"
     )
-    # The rows it took away from "To check", whole, and those it put there: id and skipped.
+    # The rows it took away from "To check", whole, and what it left there. `ledger.undo()` needs it.
     rows_taken = models.JSONField(default=list)
     rows_asked = models.JSONField(default=list)
 

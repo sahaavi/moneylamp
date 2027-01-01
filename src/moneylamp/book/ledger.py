@@ -305,9 +305,33 @@ def take_rows(rows: QuerySet[HeldRow]) -> list[dict]:
     return taken
 
 
-def remember_rows(action: Action, taken: list[dict], asked: Iterable[HeldRow]) -> None:
-    action.rows_taken, action.rows_asked = taken, [[row.pk, row.skipped] for row in asked]
+def remember_rows(action: Action, taken: Iterable[dict], asked: Iterable[dict]) -> None:
+    """Of a row that went, `final` is the key of its final row, `same_as` the entry it was already."""
+    names = ("id", "skipped", "final", "same_as")
+    action.rows_taken = list(taken)
+    action.rows_asked = [{name: row.get(name) for name in names} for row in asked]
     action.save(update_fields=["rows_taken", "rows_asked"])
+
+
+def pass_on(book: Book, rows: Iterable[dict]) -> None:
+    """These rows do not wait because of an entry. Who undoes that entry gets them back."""
+    for row in rows:
+        keys = [key for key in (row["row_key"], row["final"]) if key]
+        added = Version.objects.filter(before__isnull=True, entry__postings__row_key__in=keys)
+        for action in book.actions.filter(pk__in=added.values("action")):
+            action.rows_taken.append(row | {"same_as": None})
+            action.save(update_fields=["rows_taken"])
+
+
+def _take_back(book: Book, asked: dict[int, dict]) -> list[int]:
+    """Which rows go: those nobody answered since. One that was an entry before is that again."""
+    found = []
+    for item in book.held_rows.filter(pk__in=asked):
+        skipped, entry = asked[item.pk]["skipped"], asked[item.pk]["same_as"]
+        same = Posting.objects.filter(entry=entry, account=item.account_id, row_key="")
+        if item.skipped == skipped and (not entry or same.update(row_key=item.row_key)):
+            found.append(item.pk)
+    return found
 
 
 def _undo_rows(book: Book, action: Action, undone: Action) -> None:
@@ -315,22 +339,32 @@ def _undo_rows(book: Book, action: Action, undone: Action) -> None:
 
     What is recorded does not wait, also when it was recorded in another way since.
     """
-    there = book.held_rows.filter(pk__in=dict(action.rows_asked))
-    now = dict(there.values_list("pk", "skipped"))
-    asked = [pk for pk, skipped in action.rows_asked if now.get(pk) == skipped]
+    asked = {row["id"]: row for row in action.rows_asked}
     again = Posting.objects.filter(entry__versions__action=undone).exclude(row_key="")
-    old = Q(pk__in=asked) | Q(row_key__in=again.values("row_key"), skipped=False)
-    taken = take_rows(book.held_rows.filter(old))
-    keys = {key for row in action.rows_taken for key in (row["row_key"], row.get("final")) if key}
-    recorded = Posting.objects.filter(entry__book=book, row_key__in=keys)
-    settled = set(recorded.values_list("row_key", flat=True))
+    old = Q(pk__in=_take_back(book, asked))
+    old |= Q(row_key__in=again.values("row_key"), skipped=False)
+    taken = [
+        {"final": "", "same_as": None} | asked.get(row["id"], {}) | row
+        for row in take_rows(book.held_rows.filter(old))
+    ]
+    for row in action.rows_taken:
+        if row["same_as"]:
+            Posting.objects.filter(entry=row["same_as"], row_key=row["row_key"]).update(row_key="")
+    keys = {key for row in action.rows_taken for key in (row["row_key"], row["final"]) if key}
+    there = Posting.objects.filter(entry__book=book, row_key__in=keys)
+    recorded = set(there.values_list("row_key", flat=True))
     waiting = set(book.held_rows.filter(row_key__in=keys).values_list("row_key", flat=True))
-    back = HeldRow.objects.bulk_create(
-        HeldRow(book=book, **{name: row[name] for name in ROW_FIELDS})
-        for row in action.rows_taken
-        if row["row_key"] not in waiting and settled.isdisjoint((row["row_key"], row.get("final")))
+    back, later = {}, []
+    for row in action.rows_taken:
+        if not recorded.isdisjoint((row["row_key"], row["final"])):
+            later.append(row)
+        elif row["row_key"] not in waiting:
+            back[row["row_key"]] = row
+    HeldRow.objects.bulk_create(
+        HeldRow(book=book, **{name: row[name] for name in ROW_FIELDS}) for row in back.values()
     )
-    remember_rows(undone, taken, back)
+    remember_rows(undone, taken, back.values())
+    pass_on(book, later)
 
 
 @transaction.atomic

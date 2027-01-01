@@ -120,10 +120,10 @@ def test_undo_leaves_what_the_person_answered_since(money, agent):
     skip(money, waiting["Skip"])
     undone = undo(money, done["undo_id"])
     assert (checks(money), recorded(money)) == ([], ["Add"])
-    undo(money, undone)
-    assert (names(money), recorded(money)) == (["Open"], ["Add", "Shop"])
     # The skipped row stays known.
     assert "already_there" in send(agent, rows[1] | {"amount": "21"})
+    undo(money, undone)
+    assert (names(money), recorded(money)) == (["Open"], ["Add", "Shop"])
 
 
 def test_undo_leaves_a_question_that_another_call_asked_too(money, agent):
@@ -132,6 +132,13 @@ def test_undo_leaves_a_question_that_another_call_asked_too(money, agent):
     before = checks(money)
     undo(money, wrong["undo_id"])
     assert (checks(money), recorded(money)) == (before, ["Right"])
+
+
+def test_undo_takes_a_question_away_that_a_repeated_call_asked_again(money, agent):
+    rows = ({}, UNSURE | {"amount": "20"})
+    done = send(agent, *rows)
+    assert "undo_id" not in send(agent, *rows)
+    check_undo_and_back(money, done["undo_id"], ([], []))
 
 
 def test_a_row_that_an_agent_skipped_waits_again_after_undo(money, agent):
@@ -173,6 +180,112 @@ def test_a_pending_row_that_the_person_added_does_not_come_back(money, agent):
     add(money, *checks(money))
     undo(money, done["undo_id"])
     assert (checks(money), recorded(money)) == ([], ["Parking lot"])
+
+
+def test_a_row_held_back_by_a_later_step_waits_when_that_one_is_undone_too(money, agent):
+    send(agent, {"description": "Parking lot", "status": "pending"})
+    final = {"description": "Parking lot 7"}
+    first = send(agent, final)
+    money.delete(f"entries/{money.get('entries')['entries'][0]['id']}")
+    second = send(agent, final)
+    undo(money, first["undo_id"])
+    before = (checks(money), recorded(money))
+    assert before == ([], ["Parking lot 7"])
+    undone = undo(money, second["undo_id"])
+    assert (names(money), recorded(money)) == (["Parking lot"], [])
+    undo(money, undone)
+    assert (checks(money), recorded(money)) == before
+
+
+def test_a_pending_row_that_was_sent_again_goes_when_its_final_row_is_back(money, agent):
+    pending = {"description": "Parking lot", "status": "pending"}
+    send(agent, pending)
+    step = send(agent, {"description": "Parking lot 7"})["undo_id"]
+    undone = undo(money, step)
+    send(agent, pending)
+    undo(money, undone)
+    assert (checks(money), recorded(money)) == ([], ["Parking lot 7"])
+
+
+def test_a_pending_row_that_waits_twice_comes_back_once(money, agent):
+    pending = {"description": "Parking lot", "status": "pending"}
+    send(agent, pending)
+    done = send(agent, {"description": "Parking lot 7"})
+    send(agent, pending)
+    before = checks(money)
+    undo(money, done["undo_id"])
+    assert (checks(money), recorded(money)) == (before, [])
+
+
+def test_a_pending_row_waits_again_when_its_final_row_was_there_before(money, agent):
+    final = {"description": "Parking lot 7"}
+    send(agent, final)
+    send(agent, {"description": "Parking lot", "status": "pending"})
+    before = (checks(money), recorded(money))
+    done = send(agent, final, {"description": "Cinema", "amount": "30"})
+    assert checks(money) == []
+    check_undo_and_back(money, done["undo_id"], before)
+
+
+def test_a_pending_row_knows_its_final_row_also_after_undoing_an_undo(money, agent):
+    send(agent, {"description": "Parking lot", "status": "pending"})
+    final = {"description": "Parking lot 7"}
+    again = undo(money, undo(money, send(agent, final)["undo_id"]))
+    money.delete(f"entries/{money.get('entries')['entries'][0]['id']}")
+    send(agent, final)
+    undo(money, again)
+    assert (checks(money), recorded(money)) == ([], ["Parking lot 7"])
+
+
+@pytest.fixture
+def move(money, make_agent):
+    """Two rows of one move wait, and a purchase. By name."""
+    asking = make_agent("ask")
+    send(asking, MOVE | {"to_account": "Visa", "description": "TO VISA"}, account="Chequing")
+    send(asking, MOVE | {"from_account": "Chequing", "description": "PAYMENT"}, {"amount": "20"})
+    return {check["row"]["description"]: check for check in checks(money)}
+
+
+def test_a_row_of_a_move_that_was_there_waits_again_after_undo(money, move):
+    start = (checks(money), recorded(money))
+    first = add(money, move["TO VISA"])
+    before = (checks(money), recorded(money))
+    step = add(money, move["PAYMENT"], move["Shop"])
+    assert (checks(money), recorded(money)) == ([], ["Shop", "TO VISA"])
+    check_undo_and_back(money, step, before)
+    check_undo_and_back(money, first, start)
+
+
+def test_a_row_of_a_move_stays_when_that_move_is_gone(money, move):
+    add(money, move["TO VISA"])
+    (entry,) = [one for one in money.get("entries")["entries"] if one["bank_text"] == "TO VISA"]
+    undone = undo(money, add(money, move["PAYMENT"], move["Shop"]))
+    money.delete(f"entries/{entry['id']}")
+    undo(money, undone)
+    assert (names(money), recorded(money)) == (["PAYMENT"], ["Shop"])
+
+
+@pytest.mark.parametrize("with_shop", [True, False])
+def test_both_rows_of_a_move_wait_again_when_the_move_is_undone(money, move, with_shop):
+    first = add(money, move["TO VISA"])
+    add(money, move["PAYMENT"], *([move["Shop"]] if with_shop else []))
+    after = (checks(money), recorded(money))
+    undone = undo(money, first)
+    assert {"PAYMENT", "TO VISA"} <= set(names(money))
+    undo(money, undone)
+    assert (checks(money), recorded(money)) == after
+
+
+def test_the_final_row_of_a_move_can_be_its_other_side(money, move, agent):
+    payment = MOVE | {"from_account": "Chequing", "description": "PAYMENT"}
+    skip(money, move["Shop"])
+    send(agent, payment | {"status": "pending"})
+    step = add(money, move["TO VISA"], move["PAYMENT"])
+    assert (checks(money), recorded(money)) == ([], ["TO VISA"])
+    money.delete(f"entries/{money.get('entries')['entries'][0]['id']}")
+    send(agent, payment)
+    undo(money, step)
+    assert (names(money), recorded(money)) == (["TO VISA"], ["PAYMENT"])
 
 
 def test_a_row_that_undo_records_again_does_not_wait_too(money, agent):
