@@ -355,6 +355,18 @@ def test_a_statement_row_answers_the_question(flat, make_agent):
     all_even()
 
 
+def test_what_one_person_paid_never_clears_what_another_one_paid(flat, make_agent):
+    def send(payer, **more):
+        row = {"date": "2026-02-12", "description": "Hotel", "amount": "90"} | more
+        agent("log_transactions", rows=[row | {"split": {"paid_by": payer}}])
+        return len(flat.robin.get("checks")["checks"])
+
+    agent = make_agent()
+    assert send("Sam", status="pending") == 1
+    assert send("Mia") == 1
+    assert send("Sam", if_duplicate="keep") == 0
+
+
 def test_an_agent_splits_a_statement_in_one_call(flat, make_agent):
     agent = make_agent()
     group = agent("get_overview")["groups"][0]

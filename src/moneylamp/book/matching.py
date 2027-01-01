@@ -150,19 +150,42 @@ def _days_apart(row: Row, posting: Posting) -> int:
 
 
 def now_final(waiting: Iterable[HeldRow], final: Iterable[Row]) -> set[HeldRow]:
-    """The pending rows whose final row is here: first by the same shop, then by any text.
+    """The pending rows whose final row is here. One final row stands for one pending row.
 
-    Do more pending rows than final rows fit? Then it is not clear which one it is, and all stay.
+    The same shop goes first. The bank can change the text, so the amount alone is enough too,
+    but only when no row that stays could be the one: if it is not clear, all of them stay.
     """
-    waiting, final, found = list(waiting), list(final), set()
-    for same_shop in (True, False):
-        for item in list(waiting):
-            own = [row for row in final if _fits(item, row, same_shop)]
-            rivals = [one for one in waiting if any(_fits(one, row, same_shop) for row in own)]
-            if own and len(rivals) <= len(own):
-                final.remove(min(own, key=lambda row: _days_waited(item, row)))
-                waiting.remove(item)
-                found.add(item)
+    waiting = sorted(waiting, key=lambda item: (day_of(item), item.pk))
+    final = sorted(final, key=lambda row: row.draft.date)
+    same_shop = _pairs(waiting, final, _same_shop)
+    others = _pairs(waiting, final, _fits)
+    while waiting:
+        stays = waiting.pop()
+        unclear = [item for item, row in others.items() if _fits(stays, row)]
+        for item in unclear:
+            del others[item]
+        waiting += unclear
+    return same_shop.keys() | others.keys()
+
+
+def _pairs(
+    waiting: list[HeldRow], final: list[Row], fits: Callable[[HeldRow, Row], bool]
+) -> dict[HeldRow, Row]:
+    """Each final row takes one off the list: of the same text, or the same day, or the oldest."""
+    found = {}
+    for row in list(final):
+        fitting = [item for item in waiting if fits(item, row)]
+        if fitting:
+            item = min(
+                fitting,
+                key=lambda item: (
+                    item.row["description"] != row.data["description"],
+                    day_of(item) != row.data["date"],
+                ),
+            )
+            found[item] = row
+            waiting.remove(item)
+            final.remove(row)
     return found
 
 
@@ -170,13 +193,15 @@ def day_of(item: HeldRow) -> str:
     return item.row.get("date") or item.at.date().isoformat()
 
 
-def _fits(item: HeldRow, row: Row, same_shop: bool) -> bool:
+def _fits(item: HeldRow, row: Row) -> bool:
+    """The same money, in the same direction, around the same day."""
+    payers = {(one.get("split") or {}).get("paid_by") for one in (item.row, row.data)} - {None}
     return (
         item.account_id == row.account.pk
         and item.row["amount"] == row.data["amount"]
         and _comes_in(item.row) == _comes_in(row.data)
-        and _days_waited(item, row) <= MOVE_DAYS
-        and (not same_shop or bool(_shop_names(item.row) & _shop_names(row.data)))
+        and abs((row.draft.date - date.fromisoformat(day_of(item))).days) <= MOVE_DAYS
+        and len(payers) < 2
     )
 
 
@@ -184,10 +209,14 @@ def _comes_in(row: dict) -> bool:
     return row.get("kind") in ("income", "refund") or row.get("from_account") is not None
 
 
-def _days_waited(item: HeldRow, row: Row) -> int:
-    return abs((row.draft.date - date.fromisoformat(day_of(item))).days)
-
-
-def _shop_names(row: dict) -> set[str]:
-    """The bank's text and the clean name, because a row may have only one of them."""
-    return {merchant_key(row.get(name) or "") for name in ("description", "merchant")} - {""}
+def _same_shop(item: HeldRow, row: Row) -> bool:
+    """By the clean names. Has one of them only the text of the bank? Then by that too."""
+    if not _fits(item, row):
+        return False
+    both = item.row.get("merchant") and row.data.get("merchant")
+    fields = ("merchant",) if both else ("merchant", "description")
+    one, other = (
+        {merchant_key(data.get(name) or "") for name in fields} - {""}
+        for data in (item.row, row.data)
+    )
+    return bool(one & other)
