@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from itertools import accumulate
 from typing import Any
 
-from django.db.models import Case, Exists, F, Min, OuterRef, Q, QuerySet, Subquery, Sum, When
+from django.db.models import Case, F, Min, OuterRef, Q, QuerySet, Subquery, Sum, When
 from django.db.models.functions import TruncMonth
 
 from moneylamp.book.lookup import Lookup
@@ -14,14 +14,26 @@ from moneylamp.book.models import Account, Book, Entry, Posting
 from moneylamp.book.money import convert, show
 from moneylamp.book.setup import today
 
-# A starting balance was there before the first entry, even when it was given for a later day.
-_FIRST = Posting.objects.filter(account=OuterRef("account")).order_by("entry__date")
+_OF_ACCOUNT = Posting.objects.filter(account=OuterRef("account"))
+DEPOSIT = Q(entry__kind=Entry.Kind.TRANSFER, amount__gt=0)
+VALUE = Q(entry__stated__isnull=False)
+# A value has all of its day in it, so a deposit on the same day comes first.
+_FIRST_KNOWN = _OF_ACCOUNT.filter(DEPOSIT | VALUE).order_by(
+    "entry__date", F("entry__stated").asc(nulls_first=True), "entry"
+)
+# What was there from the start: a starting balance, or the first value of an investment when no
+# deposit came before it.
+_START = Q(entry__kind=Entry.Kind.OPENING) | Q(
+    entry__kind=Entry.Kind.CORRECTION,
+    account__kind=Account.Kind.INVESTMENT,
+    pk=Subquery(_FIRST_KNOWN.values("pk")[:1]),
+)
+# It was there before the first entry, even when it was given for a later day.
+_FIRST = _OF_ACCOUNT.order_by("entry__date")
 _COUNTS_FROM = Case(
-    When(entry__kind=Entry.Kind.OPENING, then=Subquery(_FIRST.values("entry__date")[:1])),
+    When(_START, then=Subquery(_FIRST.values("entry__date")[:1])),
     default=F("entry__date"),
 )
-# A deposit or a value. The first value of an investment is its start when neither is before it.
-STARTED = Q(entry__kind=Entry.Kind.TRANSFER, amount__gt=0) | Q(entry__stated__isnull=False)
 
 
 def dated(postings: QuerySet[Posting]) -> QuerySet[Posting]:
@@ -31,11 +43,7 @@ def dated(postings: QuerySet[Posting]) -> QuerySet[Posting]:
 
 def put_in(postings: QuerySet[Posting]) -> QuerySet[Posting]:
     """Money that was moved into an investment. All other changes of its value are growth."""
-    day, entry = OuterRef("entry__date"), OuterRef("entry")
-    older = Q(entry__date__lt=day) | Q(entry__date=day, entry__lt=entry)
-    before = Posting.objects.filter(STARTED, older, account=OuterRef("account"))
-    start = Q(entry__kind=Entry.Kind.CORRECTION) & ~Exists(before)
-    return postings.filter(Q(entry__kind__in=(Entry.Kind.OPENING, Entry.Kind.TRANSFER)) | start)
+    return postings.filter(Q(entry__kind=Entry.Kind.TRANSFER) | _START)
 
 
 def _month_ends(first: date, last: date) -> list[date]:

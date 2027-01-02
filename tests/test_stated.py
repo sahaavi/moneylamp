@@ -231,8 +231,39 @@ def test_without_its_deposit_the_first_value_is_the_start_again(money):
     assert fund(money, "New fund") == ("440.00", "430.00", "2026-12-24")
 
 
-def test_a_typed_starting_balance_stays_the_start(money):
-    """Also when a deposit and a value from before it are recorded later."""
+def test_without_its_deposit_the_days_before_the_first_value_are_right_too(money):
+    money.post("accounts", {"name": "New fund", "kind": "investment"})
+    late = deposit(money, "200", "2026-12-05", "New fund")
+    move = {"kind": "transfer", "account": "New fund", "to_account": "Chequing", "amount": "50"}
+    money.post("entries", move | {"date": "2026-12-07"})
+    value(money, "230", "2026-12-20", "New fund")
+    money.delete(f"entries/{late['id']}")
+    seen = history(money, "New fund")
+    assert (seen["2026-12-07"], seen["2026-12-20"]) == ("230.00", "230.00")
+
+
+def test_a_deposit_on_the_day_of_the_first_value_is_in_it(money):
+    money.post("accounts", {"name": "New fund", "kind": "investment"})
+    first = deposit(money, "200", "2026-12-20", "New fund")
+    value(money, "230", "2026-12-20", "New fund")
+    assert fund(money, "New fund") == ("230.00", "200.00", "2026-12-20")
+    money.delete(f"entries/{first['id']}")
+    deposit(money, "200", "2026-12-20", "New fund")
+    assert fund(money, "New fund") == ("230.00", "200.00", "2026-12-20")
+
+
+def test_a_value_stays_true_when_the_account_is_no_investment_any_more(money):
+    money.post("accounts", {"name": "New fund", "kind": "investment"})
+    deposit(money, "200", "2026-12-05", "New fund")
+    value(money, "230", "2026-12-20", "New fund")
+    money.patch(f"accounts/{account(money, 'New fund')['id']}", {"kind": "savings"})
+    value(money, "300", "2026-12-24", "New fund")
+    seen = history(money, "New fund")
+    days = ("2026-12-05", "2026-12-20", "2026-12-24")
+    assert [seen[day] for day in days] == ["200.00", "230.00", "300.00"]
+
+
+def test_an_older_value_is_the_start_also_after_a_deposit_when_a_balance_was_typed(money):
     deposit(money, "500", "2026-09-10")
     value(money, "900", "2026-09-20")
     assert fund(money) == ("1000.00", "900.00", "2026-10-01")

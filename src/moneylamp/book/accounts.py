@@ -15,7 +15,7 @@ from moneylamp.book.lookup import Lookup
 from moneylamp.book.models import Account, Action, Book, Entry, Posting
 from moneylamp.book.money import check_currency, convert, show, to_minor
 from moneylamp.book.setup import today
-from moneylamp.book.worth import STARTED, dated, put_in
+from moneylamp.book.worth import DEPOSIT, VALUE, dated, put_in
 from moneylamp.problems import Problem
 
 Kind = Literal["chequing", "savings", "cash", "card", "loan", "investment", "other"]
@@ -107,9 +107,9 @@ def raw_balance(account: Account, day: date | None = None) -> int:
 
 
 def _started(account: Account, day: date) -> bool:
-    """An investment with a deposit or a value by this day. What it gains after it is growth."""
-    known = account.postings.filter(STARTED, entry__date__lte=day)
-    return account.kind == Account.Kind.INVESTMENT and known.exists()
+    """A value is known by this day, or a deposit into an investment. What comes after is a change."""
+    known = VALUE | DEPOSIT if account.kind == Account.Kind.INVESTMENT else VALUE
+    return account.postings.filter(known, entry__date__lte=day).exists()
 
 
 @transaction.atomic
@@ -133,8 +133,7 @@ def set_balance(account: Account, data: BalanceInput, *, by: str) -> Action:
     kinds, changes = Entry.Kind, []
     openings = Entry.objects.filter(postings__account=account, kind=kinds.OPENING)
     later = list(openings.filter(date__gt=day))
-    started = openings.exists() or _started(account, day)
-    kind = kinds.OPENING if later or not started else kinds.CORRECTION
+    kind = kinds.OPENING if later or not _started(account, day) else kinds.CORRECTION
     for entry, draft in zip(later, ledger.drafts_of(later).values(), strict=True):
         changes.append(Change(entry, replace(draft, kind=kinds.CORRECTION)))
     draft = replace(balance_draft(account, difference, day, kind, lookup), stated=wanted)
