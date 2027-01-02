@@ -146,6 +146,17 @@ class Sorted:
     shared: list[tuple[Row, HeldRow]] = field(default_factory=list)
 
 
+def _with_other_account(row: RowInput, account: Account, lookup: Lookup) -> RowInput:
+    """A move may name both its accounts. The row keeps only the one that is not its own."""
+    if row.from_account is None or row.to_account is None:
+        return row
+    for name in ("from_account", "to_account"):
+        if lookup.account(getattr(row, name), name) == account:
+            return row.model_copy(update={name: None})
+    message = f"This move is not on {account.name}. Send it with one of its accounts as 'account'."
+    raise Problem(message, field="from_account")
+
+
 def _entry_input(row: RowInput, account: Account, lookup: Lookup) -> EntryInput:
     """A statement row speaks from its own account. A move may start or end there."""
     given = row.model_dump(include={"date", "kind", "merchant", "note", "home_amount"})
@@ -154,8 +165,6 @@ def _entry_input(row: RowInput, account: Account, lookup: Lookup) -> EntryInput:
     }
     if "category" in row.model_fields_set:
         given["category"] = row.category
-    if row.from_account is not None and row.to_account is not None:
-        raise Problem("Give only the other account of this move.", field="from_account")
     for name in ("from_account", "to_account"):
         if row.kind == "transfer" and row.other_amount is None and getattr(row, name) is not None:
             other = lookup.account(getattr(row, name), name)
@@ -202,6 +211,7 @@ def _read_row(row: RowInput, ref: str, account: Account | None, lookup: Lookup) 
         raise Problem("From which account?", field="account")
     if row.kind != "transfer" and row.from_account is not None:
         raise Problem("Only a transfer comes from another account.", field="from_account")
+    row = _with_other_account(row, account, lookup)
     draft = build(_entry_input(row, account, lookup), lookup, bank_text=row.description)
     side = next(side for side in draft.sides if side.account == account.pk)
     data = row.model_dump(mode="json", exclude_unset=True, by_alias=True)

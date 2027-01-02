@@ -54,6 +54,42 @@ def test_a_move_between_currencies_needs_both_amounts(money, send):
     assert send("Dollars", away)["errors"][0]["field"] == "other_amount"
 
 
+@pytest.mark.parametrize(
+    ("account", "amount", "other_amount"), [("Chequing", "137", "100"), ("Dollars", "100", "137")]
+)
+def test_a_move_may_name_both_its_accounts(money, send, account, amount, other_amount):
+    move = {"kind": "transfer", "from_account": "Chequing", "to_account": "Dollars"}
+    answer = send(account, move | {"amount": amount, "other_amount": other_amount}, {})
+    assert answer["recorded"] == 2
+    (entry,) = money.get("entries", kind="transfer")["entries"]
+    assert (entry["account"], entry["amount"]) == ("Chequing", "137.00")
+    assert (entry["to_account"], entry["to_amount"]) == ("Dollars", "100.00")
+
+
+@pytest.mark.parametrize(
+    ("sender", "receiver", "fix"),
+    [
+        ("Visa", "Dollars", "not on Chequing"),
+        ("Visa", "Visa", "not on Chequing"),
+        ("Chequing", "Chequing", "two different accounts"),
+    ],
+)
+def test_a_move_that_names_the_wrong_accounts_is_refused(money, send, sender, receiver, fix):
+    move = {"kind": "transfer", "from_account": sender, "to_account": receiver}
+    answer = send("Chequing", move)
+    assert answer["recorded"] == 0
+    assert fix in answer["errors"][0]["fix"]
+
+
+def test_a_waiting_move_keeps_only_the_other_account(money, send):
+    """The page shows the account of the row itself, so it would be there twice."""
+    send("Visa", PAID_IN | {"to_account": "visa", "status": "pending"})
+    row = checks(money)[0]["row"]
+    assert (row["from_account"], row["to_account"]) == ("Chequing", None)
+    assert send("Visa", PAID_IN)["recorded"] == 1
+    assert checks(money) == []
+
+
 def test_a_skipped_pending_row_does_not_hide_the_final_one(money, send):
     send("Visa", {"status": "pending"})
     money.post("checks/answer", {"ids": [checks(money)[0]["id"]], "answer": "skip"})
