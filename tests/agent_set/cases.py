@@ -53,6 +53,8 @@ class Case:
     # Who shares costs in the group Flat, and what they owe in the end.
     people: tuple[str, ...] = ()
     owed: int = 0
+    # The account is not there yet. The agent has to add it, as this kind.
+    new: str = ""
 
     @property
     def closing(self) -> int:
@@ -386,7 +388,16 @@ def requests() -> list[Case]:
             account="Index fund",
             opening=1500000,
         ),
+        _evening_balance(),
     ]
+
+
+def _evening_balance() -> Case:
+    """The lunch is in the balance already, so the wallet has 100 in the end and not 80."""
+    ask = "Add the cash in my wallet, as Wallet. Yesterday evening there was 100 in it. "
+    ask += "That was after I paid 20 for lunch from it yesterday. Log the lunch too."
+    lunch = Truth(TODAY - timedelta(days=1), -2000, "", frozenset(EATING))
+    return Case("evening balance", ask, [lunch], account="Wallet", opening=12000, new="cash")
 
 
 def _shared_requests() -> list[Case]:

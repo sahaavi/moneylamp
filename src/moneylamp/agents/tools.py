@@ -93,9 +93,11 @@ class UndoInput(Input):
 class NewAccount(Input):
     name: str
     kind: accounts.Kind = "chequing"
-    currency: str | None = Field(None, description="Code such as CAD. Default: home currency")
-    balance: str | None = Field(None, description="For a card or loan: what is owed, positive")
-    as_of: str | None = Field(None, description="The day of that balance, YYYY-MM-DD")
+    currency: str | None = Field(None, description="Such as CAD. Default: home currency")
+    balance: str | None = Field(None, description="Card or loan: what is owed, positive")
+    as_of: str | None = Field(
+        None, description="Balance on the morning of YYYY-MM-DD. Past evening: the next day"
+    )
     rate: str | None = Field(None, description="Worth of 1 unit in home currency, if foreign")
 
 
@@ -387,7 +389,7 @@ TOOLS = {
         save_setup,
         SetupInput,
         "Add accounts, categories and rules such as 'Superstore is Groceries'. What exists stays "
-        "as it is. Ask for each account's balance and the day of it.",
+        "as it is. Ask for each balance and its day.",
     ),
     "set_balance": Tool(
         set_balance,

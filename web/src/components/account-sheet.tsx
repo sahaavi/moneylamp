@@ -46,7 +46,8 @@ function NewAccount({ home, close }: { home: string; close: () => void }) {
     <form className="grid gap-4 px-4 pb-6" onSubmit={(event) => { event.preventDefault(); add.mutate() }}>
       <KindField kind={form.kind} onPick={pickKind} />
       <NameField name={form.name} error={add.error} onChange={(name) => change({ name })} />
-      <Field label={accountKind(form.kind).owed ? 'You owe today' : 'Balance today'} name="balance" error={add.error}>
+      <Field label={accountKind(form.kind).owed ? 'You owe today' : 'Balance today'} name="balance" error={add.error}
+        hint="What you record for today still changes it">
         {(parts) => (
           <MoneyInput {...parts} currency={form.currency} value={balance} onChange={(event) => change({ balance: event.target.value })} />
         )}
