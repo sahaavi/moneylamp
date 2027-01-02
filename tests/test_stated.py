@@ -4,6 +4,7 @@ import random
 from datetime import date, timedelta
 
 import pytest
+from django.db import connection
 
 
 @pytest.fixture
@@ -250,6 +251,44 @@ def test_a_deposit_on_the_day_of_the_first_value_is_in_it(money):
     money.delete(f"entries/{first['id']}")
     deposit(money, "200", "2026-12-20", "New fund")
     assert fund(money, "New fund") == ("230.00", "200.00", "2026-12-20")
+
+
+def test_a_deposit_recorded_after_the_value_of_today_is_not_in_it(money):
+    """Without the older deposit, the value is the start and the new deposit comes on top."""
+    money.post("accounts", {"name": "New fund", "kind": "investment"})
+    first = deposit(money, "200", "2026-12-05", "New fund")
+    value(money, "230", "2026-12-26", "New fund")
+    deposit(money, "100", "2026-12-26", "New fund")
+    assert fund(money, "New fund") == ("330.00", "300.00", "2026-12-26")
+    money.post(f"actions/{first['action']}/undo")
+    assert fund(money, "New fund") == ("330.00", "330.00", "2026-12-26")
+    last = money.get(f"accounts/{account(money, 'New fund')['id']}/balances")["rows"][-1]
+    assert (last["balance"], last["put_in"]) == ("330.00", "330.00")
+
+
+@pytest.mark.parametrize("page", ["accounts", "accounts/{}/balances"])
+def test_a_deposit_that_arrives_while_a_page_is_read_is_no_growth(money, page):
+    """It is recorded right before each query in turn, as another connection could do it."""
+    path, ran = page.format(account(money)["id"]), []
+
+    def count(execute, *query):
+        ran.append(query)
+        return execute(*query)
+
+    with connection.execute_wrapper(count):
+        money.get(path)
+    for number in range(len(ran)):
+        turns = iter(range(len(ran)))
+
+        def interrupt(execute, *query, turns=turns, number=number):
+            if next(turns, None) == number:
+                deposit(money, "200", "2026-12-05")
+            return execute(*query)
+
+        with connection.execute_wrapper(interrupt):
+            answer = money.get(path)
+        rows = answer.get("rows") or [one for one in answer["accounts"] if one["name"] == "Fund"]
+        assert rows[-1]["balance"] == rows[-1]["put_in"], f"before query {number}"
 
 
 def test_a_lower_value_on_the_day_of_the_start_is_a_loss(money):

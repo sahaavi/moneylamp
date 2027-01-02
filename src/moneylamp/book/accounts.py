@@ -12,10 +12,10 @@ from moneylamp.book.drafts import balance_draft, read_date
 from moneylamp.book.inputs import Input
 from moneylamp.book.ledger import Change
 from moneylamp.book.lookup import Lookup
-from moneylamp.book.models import Account, Action, Book, Entry, Posting
+from moneylamp.book.models import Account, Action, Book, Entry
 from moneylamp.book.money import check_currency, convert, show, to_minor
 from moneylamp.book.setup import today
-from moneylamp.book.worth import DEPOSIT, VALUE, dated, put_in
+from moneylamp.book.worth import DEPOSIT, PUT_IN, VALUE, first_known, is_start
 from moneylamp.problems import Problem
 
 Kind = Literal["chequing", "savings", "cash", "card", "loan", "investment", "other"]
@@ -102,7 +102,12 @@ def change_account(account: Account, data: AccountChange) -> Account:
 
 
 def raw_balance(account: Account, day: date | None = None) -> int:
-    postings = dated(account.postings).filter(day__lte=day) if day else account.postings
+    postings = account.postings
+    if day:
+        by_then = Q(entry__date__lte=day)
+        if not postings.filter(by_then).exists():
+            return 0
+        postings = postings.filter(by_then | is_start(account.book, account=account))
     return postings.aggregate(total=Sum("amount"))["total"] or 0
 
 
@@ -145,17 +150,16 @@ def overview(book: Book) -> dict:
     """Every account with today's balance, and what everything is worth together."""
     lookup, now = Lookup(book), today(book)
     home, known = book.home_currency, Q(postings__entry__date__lte=now)
+    own = Q(postings__entry__kind__in=PUT_IN) | Q(postings__in=first_known(book))
     accounts = book.accounts.annotate(
         total=Sum("postings__amount", filter=known),
         entry_count=Count("postings"),
+        put_in=Sum("postings__amount", filter=known & own),
         valued_on=Max(
             "postings__entry__date", filter=known & Q(postings__entry__stated__isnull=False)
         ),
         last_entry=Max("postings__entry__date"),
     ).order_by("closed", "pk")
-    funds = Posting.objects.filter(account__in=book.accounts.filter(kind=Account.Kind.INVESTMENT))
-    moved = put_in(funds.filter(entry__date__lte=now)).values_list("account")
-    invested = dict(moved.annotate(Sum("amount")))
     rows, own, owed = [], 0, 0
     for account in accounts:
         total = account.total or 0
@@ -178,7 +182,7 @@ def overview(book: Book) -> dict:
         )
         if account.kind == Account.Kind.INVESTMENT:
             valued_on = account.valued_on and account.valued_on.isoformat()
-            own_money = show(invested.get(account.pk, 0), account.currency)
-            rows[-1] |= {"put_in": own_money, "valued_on": valued_on}
+            put_in = show(account.put_in or 0, account.currency)
+            rows[-1] |= {"put_in": put_in, "valued_on": valued_on}
     totals = {"own": show(own, home), "owe": show(owed, home), "net": show(own - owed, home)}
     return {"accounts": rows, "totals": totals, "currency": home}
