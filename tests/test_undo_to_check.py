@@ -445,3 +445,121 @@ def test_a_step_from_an_older_version_can_be_undone(money, agent):
     undo(money, step)
     undo(money, done["undo_id"])
     assert ([check["row"]["amount"] for check in checks(money)], recorded(money)) == (["40.00"], [])
+
+
+PENDING = {"description": "Parking lot", "status": "pending"}
+FINAL = {"description": "Parking lot 7"}
+
+
+def entry_of(money, text):
+    return next(e["id"] for e in money.get("entries")["entries"] if e["bank_text"] == text)
+
+
+def test_undoing_a_deletion_does_not_count_an_added_pending_row_twice(money, agent):
+    send(agent, PENDING)
+    step = send(agent, FINAL)["undo_id"]
+    gone = money.delete(f"entries/{entry_of(money, 'Parking lot 7')}")["action"]
+    undo(money, step)
+    add(money, *checks(money))
+    assert money.post(f"actions/{gone}/undo", status=409)["code"] == "duplicate"
+    assert recorded(money) == ["Parking lot"]
+
+
+def test_a_pending_row_is_not_recorded_again_next_to_its_final_row(money, agent):
+    send(agent, PENDING)
+    undone = undo(money, add(money, *checks(money)))
+    send(agent, FINAL)
+    assert money.post(f"actions/{undone}/undo", status=409)["code"] == "duplicate"
+    assert recorded(money) == ["Parking lot 7"]
+
+
+def test_undo_brings_back_two_rows_that_were_both_recorded_before(money, agent):
+    """The person added the pending row although its final row was there. That was their choice."""
+    send(agent, PENDING)
+    send(agent, FINAL)
+    send(agent, PENDING)
+    add(money, *checks(money))
+    both = ["Parking lot", "Parking lot 7"]
+    gone = [money.delete(f"entries/{entry_of(money, text)}")["action"] for text in both]
+    for action in reversed(gone):
+        undo(money, action)
+    assert recorded(money) == both
+
+
+@pytest.fixture
+def typed_move(money, make_agent):
+    """A move typed by hand. Its bank row waited, and an undone step knew that they are the same."""
+    payment = MOVE | {"from_account": "Chequing", "description": "PAYMENT"}
+    send(make_agent("ask"), payment)
+    typed = {"kind": "transfer", "amount": "500", "account": "Chequing", "to_account": "Visa"}
+    money.post("entries", typed | {"date": "2026-12-10"})
+    (entry,) = [e["id"] for e in money.get("entries")["entries"] if e["kind"] == "transfer"]
+    agent = make_agent()
+    step = send(agent, payment, {"description": "Shop", "amount": "21"})["undo_id"]
+    assert checks(money) == []
+    return agent, payment, entry, undo(money, step)
+
+
+@pytest.mark.parametrize("change", [{"amount": "600"}, {"date": "2026-11-10"}, {"kind": "expense"}])
+def test_redo_leaves_a_move_waiting_that_is_something_else_now(money, typed_move, change):
+    agent, payment, entry, undone = typed_move
+    whole = {"account": "Visa"} if "kind" in change else {}
+    money.patch(f"entries/{entry}", change | whole)
+    undo(money, undone)
+    assert names(money) == ["PAYMENT"]
+    assert "already_there" not in send(agent, payment)
+
+
+def test_redo_knows_a_move_again_when_only_its_note_was_changed(money, typed_move):
+    agent, payment, entry, undone = typed_move
+    money.patch(f"entries/{entry}", {"note": "x"})
+    undo(money, undone)
+    assert checks(money) == []
+    assert send(agent, payment)["already_there"] == ["1"]
+
+
+@pytest.mark.parametrize("undo_first", [False, True])
+def test_a_refreshed_pending_row_goes_when_its_final_row_is_back(
+    money, agent, freeze_day, undo_first
+):
+    send(agent, PENDING)
+    step = send(agent, FINAL)["undo_id"]
+    undone = undo(money, step)
+    freeze_day(2026, 12, 27)
+    send(agent, PENDING | {"note": "new"})
+    before = checks(money)
+    again = undo(money, undone)
+    assert (checks(money), recorded(money)) == ([], ["Parking lot 7"])
+    undo(money, step if undo_first else again)
+    assert (checks(money), recorded(money)) == (before, [])
+
+
+def test_a_pending_row_that_came_back_goes_when_the_deletion_is_undone(money, agent, freeze_day):
+    send(agent, PENDING)
+    step = send(agent, FINAL)["undo_id"]
+    gone = money.delete(f"entries/{entry_of(money, 'Parking lot 7')}")["action"]
+    freeze_day(2026, 12, 27)
+    undo(money, step)
+    assert names(money) == ["Parking lot"]
+    undo(money, gone)
+    assert (checks(money), recorded(money)) == ([], ["Parking lot 7"])
+
+
+def test_a_pending_row_that_waited_next_to_its_final_row_still_does(money, agent, freeze_day):
+    send(agent, PENDING)
+    step = send(agent, FINAL)["undo_id"]
+    send(agent, PENDING)
+    before = (checks(money), recorded(money))
+    assert before[1] == ["Parking lot 7"]
+    freeze_day(2026, 12, 27)
+    undo(money, undo(money, step))
+    assert (checks(money), recorded(money)) == before
+
+
+def test_undo_leaves_a_question_that_another_agent_of_the_same_name_asked(money, make_agent):
+    one, other = make_agent(), make_agent()
+    done = send(one, {"amount": "21"}, UNSURE)
+    send(other, UNSURE)
+    before = checks(money)
+    undo(money, done["undo_id"])
+    assert (checks(money), recorded(money)) == (before, [])

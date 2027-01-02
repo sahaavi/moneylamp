@@ -30,7 +30,7 @@ from moneylamp.book.inputs import MOST_LINES, Input
 from moneylamp.book.ledger import Change
 from moneylamp.book.lookup import Lookup, Reference
 from moneylamp.book.matching import Known, Row, day_of, now_final, with_keys
-from moneylamp.book.models import Account, Action, Book, Entry, HeldRow, Posting
+from moneylamp.book.models import Account, Action, Agent, Book, Entry, HeldRow, Posting
 from moneylamp.book.money import show, to_minor
 from moneylamp.book.setup import today
 from moneylamp.book.splits import SplitInput, settled_with, someone_else_paid, tidy_split
@@ -303,12 +303,18 @@ def _old_pending(book: Book, found: Sorted, statement: StatementInput | None) ->
     return {item.pk: key for item, key in gone.items()}
 
 
-def _same_again(asked: list[HeldRow], before: dict[str, dict]) -> bool:
+def _same_again(
+    book: Book, asked: list[HeldRow], before: dict[str, dict], agent: Agent | None
+) -> bool:
+    """The same connection asks the same. Two connections can have the same name."""
     names = ("row", "why", "ask", "by")
-    return all(
-        row.row_key in before and all(getattr(row, n) == before[row.row_key][n] for n in names)
-        for row in asked
-    )
+    for row in asked:
+        old = before.get(row.row_key)
+        if old is None or any(getattr(row, name) != old[name] for name in names):
+            return False
+    steps = book.actions.filter(kind=Action.Kind.ADD).exclude(agent=agent).exclude(rows_asked=[])
+    others = {row["id"] for rows in steps.values_list("rows_asked", flat=True) for row in rows}
+    return others.isdisjoint(before[row.row_key]["id"] for row in asked)
 
 
 def _save(
@@ -318,6 +324,7 @@ def _save(
     by: str,
     statement: StatementInput | None = None,
     tidy: bool = True,
+    agent: Agent | None = None,
 ) -> Action | None:
     same = {}
     for row, posting in found.known:
@@ -355,7 +362,7 @@ def _save(
     ]
     before = {row["row_key"]: row for row in taken}
     # The same call sent twice is no step of its own: its questions stay those of the first.
-    if not found.clear and _same_again(asked, before):
+    if asked and not found.clear and _same_again(book, asked, before, agent):
         for row in asked:
             row.pk = before[row.row_key]["id"]
     HeldRow.objects.bulk_create(asked)
@@ -391,7 +398,9 @@ def _check_statement(
 
 
 @transaction.atomic
-def log(book: Book, data: BatchInput, *, by: str, ask_first: bool = False) -> dict[str, Any]:
+def log(
+    book: Book, data: BatchInput, *, by: str, ask_first: bool = False, agent: Agent | None = None
+) -> dict[str, Any]:
     ledger.lock(book)
     lookup = Lookup(book)
     account = None if data.account is None else lookup.account(data.account)
@@ -401,7 +410,9 @@ def log(book: Book, data: BatchInput, *, by: str, ask_first: bool = False) -> di
     found = _sort(book, rows, ask_first=ask_first)
     action = None
     if data.mode == "record":
-        action = _save(book, found, by=by, statement=data.statement, tidy=not ask_first)
+        action = _save(
+            book, found, by=by, statement=data.statement, tidy=not ask_first, agent=agent
+        )
     entries = list(action.versions.order_by("id").values_list("entry", flat=True)) if action else []
     answer: dict[str, Any] = {
         "recorded": len(entries),

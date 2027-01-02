@@ -173,7 +173,9 @@ def _group(group: dict[str, Any]) -> dict[str, Any]:
 
 
 def log_transactions(agent: Agent, data: BatchInput) -> dict[str, Any]:
-    answer = batches.log(agent.book, data, by=agent.name, ask_first=agent.mode == "ask")
+    answer = batches.log(
+        agent.book, data, by=agent.name, ask_first=agent.mode == "ask", agent=agent
+    )
     if answer.get("errors"):
         raise Fixes(answer["errors"])
     shown = {name: answer[name] for name in ("recorded", "would_record") if name in answer}
