@@ -3,7 +3,9 @@
 import io
 import json
 import zipfile
-from datetime import UTC, date, datetime
+import zoneinfo
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from django.contrib.sessions.models import Session
@@ -177,19 +179,42 @@ def test_it_is_saved_once_a_day_and_tried_again_after_a_failure(folder, monkeypa
     assert len(tries) == 2
 
 
-def test_a_backup_from_before_an_update_gets_the_days_of_recording(api, monkeypatch):
-    """In the evening in Vancouver it is the next day already where the server counts."""
-    evening = datetime(2026, 12, 27, 3, tzinfo=UTC)
-    monkeypatch.setattr("django.utils.timezone.now", lambda: evening)
-    api.post("accounts", {"name": "Fund", "kind": "investment", "balance": "1000"})
+@pytest.fixture
+def old_zone_name(tmp_path):
+    """Python knows this name on many computers, and PostgreSQL does not. Here on every computer."""
+    places = zoneinfo.TZPATH
+    source = next(path for place in places if (path := Path(place, "Asia/Kolkata")).exists())
+    (tmp_path / "Asia").mkdir()
+    (tmp_path / "Asia/Calcutta").write_bytes(source.read_bytes())
+    zoneinfo.reset_tzpath([tmp_path, *places])
+    yield
+    zoneinfo.reset_tzpath(places)
+
+
+@pytest.mark.parametrize(
+    ("zone", "hour", "day"), [("America/Vancouver", 3, 26), ("Asia/Calcutta", 20, 28)]
+)
+def test_what_was_there_before_an_update_gets_the_day_of_recording(
+    api, monkeypatch, old_zone_name, zone, hour, day
+):
+    """At these hours it is another day there than where the server counts."""
+    now = datetime(2026, 12, 27, hour, tzinfo=UTC)
+    monkeypatch.setattr("django.utils.timezone.now", lambda: now)
+    api.put("book", {"name": "Robin", "home_currency": "CAD", "time_zone": zone})
+    api.post("accounts", {"name": "Chequing"})
+    coffee = {"kind": "expense", "account": "Chequing", "amount": "5", "date": "2026-12-20"}
+    api.post("entries", coffee)
+    now += timedelta(days=3)
+    api.patch(f"entries/{Entry.objects.get().pk}", {"amount": "6"})
     file = io.BytesIO()
     try:
         MigrationExecutor(connection).migrate([("book", "0010_rows_to_check")])
         backup.write(file)
     finally:
         call_command("migrate", verbosity=0)
+    assert Entry.objects.get().recorded_on == date(2026, 12, day)
     backup.put_back(file)
-    assert Entry.objects.get().recorded_on == date(2026, 12, 26)
+    assert Entry.objects.get().recorded_on == date(2026, 12, day)
 
 
 def test_prepare_saves_everything_before_an_update(folder, monkeypatch, capsys):
