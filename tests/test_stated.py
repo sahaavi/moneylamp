@@ -266,6 +266,44 @@ def test_a_deposit_recorded_after_the_value_of_today_is_not_in_it(money):
     assert (last["balance"], last["put_in"]) == ("330.00", "330.00")
 
 
+def move_to_dhaka(api, freeze_day):
+    """Noon of December 26 in Vancouver was December 27 there already."""
+    freeze_day(2026, 12, 28)
+    book = {"name": "Robin", "home_currency": "CAD", "time_zone": "Asia/Dhaka"}
+    assert api.put("book", book)["time_zone"] == "Asia/Dhaka"
+
+
+def test_another_time_zone_changes_no_figure_of_an_investment(money, freeze_day):
+    money.post("accounts", {"name": "New fund", "kind": "investment"})
+    move = {"kind": "transfer", "account": "New fund", "to_account": "Chequing", "amount": "50"}
+    money.post("entries", move | {"date": "2026-11-07"})
+    first = deposit(money, "200", "2026-12-05", "New fund")
+    value(money, "230", "2026-12-26", "New fund")
+    deposit(money, "100", "2026-12-26", "New fund")
+    money.post(f"actions/{first['action']}/undo")
+
+    def figures():
+        days = money.get(f"accounts/{account(money, 'New fund')['id']}/balances")["rows"]
+        worth = {row["date"]: row["net"] for row in money.get("worth")["rows"]}
+        known = [row for row in days if row["date"] <= "2026-12-26"]  # it may be a day later there
+        return fund(money, "New fund"), known, worth["2026-11-30"]
+
+    before = figures()
+    assert before[0] == ("330.00", "330.00", "2026-12-26")
+    move_to_dhaka(money, freeze_day)
+    assert figures() == before
+
+
+def test_another_time_zone_does_not_move_a_purchase_into_a_balance(money, freeze_day):
+    """The balance of today had no purchase from after it, also when it is worked out again."""
+    value(money, "4900", "2026-12-26", "Chequing")
+    spent = {"kind": "expense", "account": "Chequing", "amount": "100", "date": "2026-12-26"}
+    money.post("entries", spent)
+    move_to_dhaka(money, freeze_day)
+    money.post("entries", spent | {"date": "2026-12-15"})
+    assert account(money, "Chequing")["balance"] == "4800.00"
+
+
 @pytest.mark.parametrize("page", ["accounts", "accounts/{}/balances"])
 def test_a_deposit_that_arrives_while_a_page_is_read_is_no_growth(money, page):
     """It is recorded right before each query in turn, as another connection could do it."""

@@ -3,14 +3,17 @@
 import io
 import json
 import zipfile
+from datetime import UTC, date, datetime
 
 import pytest
 from django.contrib.sessions.models import Session
 from django.core.management import CommandError, call_command
 from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
 
 from conftest import send_mcp
 from moneylamp import backup
+from moneylamp.book.models import Entry
 from moneylamp.people.models import User
 from moneylamp.problems import Problem
 
@@ -172,6 +175,21 @@ def test_it_is_saved_once_a_day_and_tried_again_after_a_failure(folder, monkeypa
     with pytest.raises(Enough):
         backup.keep_saving()
     assert len(tries) == 2
+
+
+def test_a_backup_from_before_an_update_gets_the_days_of_recording(api, monkeypatch):
+    """In the evening in Vancouver it is the next day already where the server counts."""
+    evening = datetime(2026, 12, 27, 3, tzinfo=UTC)
+    monkeypatch.setattr("django.utils.timezone.now", lambda: evening)
+    api.post("accounts", {"name": "Fund", "kind": "investment", "balance": "1000"})
+    file = io.BytesIO()
+    try:
+        MigrationExecutor(connection).migrate([("book", "0010_rows_to_check")])
+        backup.write(file)
+    finally:
+        call_command("migrate", verbosity=0)
+    backup.put_back(file)
+    assert Entry.objects.get().recorded_on == date(2026, 12, 26)
 
 
 def test_prepare_saves_everything_before_an_update(folder, monkeypatch, capsys):

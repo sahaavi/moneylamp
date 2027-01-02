@@ -5,13 +5,12 @@ from collections import defaultdict
 from datetime import date, timedelta
 from itertools import accumulate
 from typing import Any
-from zoneinfo import ZoneInfo
 
-from django.db.models import Case, OuterRef, Q, QuerySet, Subquery, Sum, When
-from django.db.models.functions import TruncDate, TruncMonth
+from django.db.models import Case, F, Q, QuerySet, Sum, When
+from django.db.models.functions import TruncMonth
 
 from moneylamp.book.lookup import Lookup
-from moneylamp.book.models import Account, Book, Entry, Posting, Version
+from moneylamp.book.models import Account, Book, Entry, Posting
 from moneylamp.book.money import convert, show
 from moneylamp.book.setup import today
 
@@ -19,7 +18,6 @@ DEPOSIT = Q(entry__kind=Entry.Kind.TRANSFER, amount__gt=0)
 VALUE = Q(entry__stated__isnull=False)
 # Money that was moved into an investment. All other changes of its value are growth.
 PUT_IN = (Entry.Kind.OPENING, Entry.Kind.TRANSFER)
-_GIVEN_AT = Version.objects.filter(entry=OuterRef("entry")).order_by("pk").values("action__at")
 
 
 def first_known(book: Book, **only: Any) -> QuerySet[Posting]:
@@ -28,8 +26,8 @@ def first_known(book: Book, **only: Any) -> QuerySet[Posting]:
     On one day the order is that of `stated._before()`: a value has in it what was recorded until
     then, and when it was given for a past day, all that happened on that day.
     """
-    given = TruncDate(Subquery(_GIVEN_AT[:1]), tzinfo=ZoneInfo(book.time_zone))
-    past = Case(When(entry__kind=Entry.Kind.CORRECTION, entry__date__lt=given, then=1), default=0)
+    later = {"entry__kind": Entry.Kind.CORRECTION, "entry__date__lt": F("entry__recorded_on")}
+    past = Case(When(**later, then=1), default=0)
     known = Posting.objects.filter(DEPOSIT | VALUE, entry__book=book, **only)
     known = known.filter(account__kind=Account.Kind.INVESTMENT)
     return known.order_by("account", "entry__date", past, "entry").distinct("account").values("pk")
