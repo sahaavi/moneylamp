@@ -77,7 +77,7 @@ def prepare(case) -> tuple[int, str]:
 
     if case.people:
         groups.create_group(book, groups.GroupInput(name="Flat", people=list(case.people)))
-    if case.account != "Flat":
+    if case.account != "Flat" and not case.new:
         add(case.account, case.currency, case.opening)
     if home == "CAD":
         for name, opening in {"Chequing": 300000, "Visa": -24000}.items():
@@ -150,7 +150,10 @@ def _events(command: list[str], folder: Path, **extra) -> list[dict]:
 
 
 def score(case, book: int, answer: dict) -> dict:
-    account = Account.objects.get(book=book, name=case.account)
+    # One that the agent forgot to add counts as empty, so the other cases still get a result.
+    account, _ = Account.objects.get_or_create(
+        book_id=book, name=case.account, defaults={"currency": case.currency}
+    )
     found = Posting.objects.filter(account=account).exclude(entry__kind="opening")
     typed = Counter((row.day, row.amount) for row in case.already)
     wanted = Counter((row.day, row.amount) for row in case.truth)

@@ -21,6 +21,7 @@ export async function begin(page: Page, name: string, link = '/') {
   await page.getByLabel('Email').fill(`${name.toLowerCase()}@example.com`)
   await page.getByLabel('Password').fill('another made-up password')
   await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByText('What you record for today still changes these balances.')).toBeVisible()
   await page.getByLabel('Balance of Chequing').fill('2500')
   await page.getByRole('button', { name: 'Continue' }).click()
 }

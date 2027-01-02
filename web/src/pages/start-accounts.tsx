@@ -44,6 +44,7 @@ export function StartAccounts({ currency }: { currency: string }) {
   return (
     <StartFrame title="What do you have today?" step={2}>
       <form className="grid gap-4" onSubmit={(event) => { event.preventDefault(); save.mutate() }}>
+        <p className="text-sm text-muted-foreground">What you record for today still changes these balances.</p>
         {rows.map(({ id, kind, name, balance }) => {
           const { icon: Icon, owed } = accountKind(kind)
           return (

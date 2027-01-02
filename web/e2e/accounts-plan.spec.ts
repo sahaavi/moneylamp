@@ -10,6 +10,7 @@ test('add an account, correct its balance, close it and take that back', async (
   await panel.getByLabel('Kind').click()
   await page.getByRole('option', { name: 'Cash' }).click()
   await expect(panel.getByLabel('Name')).toHaveValue('Cash')
+  await expect(panel.getByLabel('Balance today')).toHaveAccessibleDescription('What you record for today still changes it')
   await panel.getByLabel('Balance today').fill('120')
   await panel.getByRole('button', { name: 'Add' }).click()
   await page.getByRole('link', { name: 'Cash' }).click()
