@@ -40,7 +40,8 @@ row that is unclear waits under "To check" with a question. Clear rows are one a
 ## A balance that somebody gave
 "The fund was worth 15,020 on November 30" is a correction that remembers the figure (`stated`). When something older is
 recorded later, `stated.py` works the correction out again, so that day stays as it was given. A starting balance works
-the same way.
+the same way. The first value of an investment is its start too, unless a deposit came before it: then it started with
+nothing, and the rest is growth or loss.
 
 ## Groups
 A group is one more account in each member's own book. Its balance is what the group owes you. Rent of 1,800 that you

@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from itertools import accumulate
 from typing import Any
 
-from django.db.models import Case, F, Min, OuterRef, QuerySet, Subquery, Sum, When
+from django.db.models import Case, Exists, F, Min, OuterRef, Q, QuerySet, Subquery, Sum, When
 from django.db.models.functions import TruncMonth
 
 from moneylamp.book.lookup import Lookup
@@ -20,13 +20,22 @@ _COUNTS_FROM = Case(
     When(entry__kind=Entry.Kind.OPENING, then=Subquery(_FIRST.values("entry__date")[:1])),
     default=F("entry__date"),
 )
-# Money that was moved into an investment. All other changes of its value are growth.
-PUT_IN = (Entry.Kind.OPENING, Entry.Kind.TRANSFER)
+# A deposit or a value. The first value of an investment is its start when neither is before it.
+STARTED = Q(entry__kind=Entry.Kind.TRANSFER, amount__gt=0) | Q(entry__stated__isnull=False)
 
 
 def dated(postings: QuerySet[Posting]) -> QuerySet[Posting]:
     """With the day from which each amount counts."""
     return postings.annotate(day=_COUNTS_FROM)
+
+
+def put_in(postings: QuerySet[Posting]) -> QuerySet[Posting]:
+    """Money that was moved into an investment. All other changes of its value are growth."""
+    day, entry = OuterRef("entry__date"), OuterRef("entry")
+    older = Q(entry__date__lt=day) | Q(entry__date=day, entry__lt=entry)
+    before = Posting.objects.filter(STARTED, older, account=OuterRef("account"))
+    start = Q(entry__kind=Entry.Kind.CORRECTION) & ~Exists(before)
+    return postings.filter(Q(entry__kind__in=(Entry.Kind.OPENING, Entry.Kind.TRANSFER)) | start)
 
 
 def _month_ends(first: date, last: date) -> list[date]:
@@ -97,6 +106,6 @@ def balances(account: Account, days: int = 90) -> dict[str, Any]:
 
     columns = {"date": [day.isoformat() for day in dates], "balance": shown(postings)}
     if invested:
-        columns["put_in"] = shown(postings.filter(entry__kind__in=PUT_IN))
+        columns["put_in"] = shown(put_in(postings))
     rows = [dict(zip(columns, row, strict=True)) for row in zip(*columns.values(), strict=True)]
     return {"currency": account.currency, "rows": rows}

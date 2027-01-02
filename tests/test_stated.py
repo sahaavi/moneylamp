@@ -212,6 +212,25 @@ def test_a_first_value_without_a_deposit_before_it_is_the_start(money):
     assert history(money, "Savings")["2026-12-05"] == "230.00"
 
 
+def test_without_its_deposit_the_first_value_is_the_start_again(money):
+    money.post("accounts", {"name": "New fund", "kind": "investment"})
+    late = deposit(money, "200", "2026-12-05", "New fund")
+    value(money, "230", "2026-12-20", "New fund")
+    undone = money.post(f"actions/{late['action']}/undo")
+    assert fund(money, "New fund") == ("230.00", "230.00", "2026-12-20")
+    assert money.get(f"accounts/{account(money, 'New fund')['id']}/balances")["rows"][-1] == {
+        "date": "2026-12-26",
+        "balance": "230.00",
+        "put_in": "230.00",
+    }
+    value(money, "240", "2026-12-24", "New fund")
+    assert fund(money, "New fund") == ("240.00", "230.00", "2026-12-24")
+    money.post(f"actions/{undone['action']}/undo")
+    assert fund(money, "New fund") == ("240.00", "200.00", "2026-12-24")
+    money.patch(f"entries/{late['id']}", {"date": "2026-12-25"})
+    assert fund(money, "New fund") == ("440.00", "430.00", "2026-12-24")
+
+
 def test_a_typed_starting_balance_stays_the_start(money):
     """Also when a deposit and a value from before it are recorded later."""
     deposit(money, "500", "2026-09-10")
