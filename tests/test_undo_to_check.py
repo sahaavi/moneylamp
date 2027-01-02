@@ -2,7 +2,7 @@
 
 import pytest
 
-from moneylamp.book.models import Action
+from moneylamp.book.models import Action, HeldRow
 
 pytestmark = pytest.mark.django_db
 UNSURE = {"sure": False, "question": "Which card?"}
@@ -150,6 +150,19 @@ def test_a_move_repeated_with_one_or_both_accounts_is_the_same_question(money, a
     send(agent, {}, second, account="Chequing")
     undo(money, step)
     assert (checks(money), recorded(money)) == ([], [])
+
+
+def test_a_repeated_call_knows_a_row_that_was_kept_with_an_empty_account(money, agent):
+    """Rows from before this rule can hold null for an account that was not named."""
+    move = MOVE | UNSURE | {"from_account": None, "to_account": "Visa"}
+    rows = ({}, {"description": "Parking", "amount": "20", "status": "pending"}, move)
+    step = send(agent, *rows, account="Chequing")["undo_id"]
+    kept = HeldRow.objects.get(why="unsure")
+    kept.row |= {"from_account": None}
+    kept.save()
+    send(agent, *rows, account="Chequing")
+    assert names(money) == ["Parking", "Shop"]
+    check_undo_and_back(money, step, ([], []))
 
 
 def test_a_question_asked_while_a_step_was_undone_waits_again(money, agent):

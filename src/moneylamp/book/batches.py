@@ -217,9 +217,7 @@ def _read_row(row: RowInput, ref: str, account: Account | None, lookup: Lookup) 
     row = _with_other_account(row, account, lookup)
     draft = build(_entry_input(row, account, lookup), lookup, bank_text=row.description)
     side = next(side for side in draft.sides if side.account == account.pk)
-    # Naming one account or both is the same question, so both ways keep the same row.
-    silent = {name for name in ("from_account", "to_account") if getattr(row, name) is None}
-    data = row.model_dump(mode="json", exclude_unset=True, by_alias=True, exclude=silent)
+    data = row.model_dump(mode="json", exclude_unset=True, by_alias=True)
     data |= _tidied(row, draft, side, account, lookup)
     return Row(ref=ref, account=account, draft=draft, side=side, data=data)
 
@@ -322,10 +320,13 @@ def _same_again(
     book: Book, asked: list[HeldRow], before: dict[str, dict], agent: Agent | None
 ) -> bool:
     """The same connection asks the same. Two connections can have the same name."""
-    names = ("row", "why", "ask", "by")
+    # A row can hold null for an account or leave it out. Both say the same.
+    empty = {"from_account": None, "to_account": None}
     for row in asked:
         old = before.get(row.row_key)
-        if old is None or any(getattr(row, name) != old[name] for name in names):
+        if old is None or empty | row.row != empty | old["row"]:
+            return False
+        if any(getattr(row, name) != old[name] for name in ("why", "ask", "by")):
             return False
     steps = book.actions.filter(kind=Action.Kind.ADD).exclude(agent=agent).exclude(rows_asked=[])
     others = {row["id"] for rows in steps.values_list("rows_asked", flat=True) for row in rows}

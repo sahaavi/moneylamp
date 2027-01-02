@@ -95,7 +95,7 @@ def test_a_waiting_move_keeps_only_the_other_account(money, send):
     """The page shows the account of the row itself, so it would be there twice."""
     send("Visa", PAID_IN | {"to_account": "visa", "status": "pending"})
     row = checks(money)[0]["row"]
-    assert (row["from_account"], "to_account" in row) == ("Chequing", False)
+    assert (row["from_account"], row["to_account"]) == ("Chequing", None)
     assert send("Visa", PAID_IN)["recorded"] == 1
     assert checks(money) == []
 
