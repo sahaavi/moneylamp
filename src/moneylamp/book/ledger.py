@@ -3,17 +3,27 @@
 import hashlib
 import json
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 
 from moneylamp.book import copies, stated
 from moneylamp.book.copies import Shared
 from moneylamp.book.drafts import Draft, Side, balance_draft
 from moneylamp.book.lookup import Lookup
-from moneylamp.book.models import Account, Action, Book, Entry, Member, Posting, Share, Version
+from moneylamp.book.models import (
+    Account,
+    Action,
+    Book,
+    Entry,
+    HeldRow,
+    Member,
+    Posting,
+    Share,
+    Version,
+)
 from moneylamp.book.setup import today
 from moneylamp.book.splits import Part
 from moneylamp.problems import Problem
@@ -28,6 +38,7 @@ SIDE_FIELDS = (
     "row_key",
 )
 ENTRY_FIELDS = tuple(name for name in Draft.__dataclass_fields__ if name not in {"sides", "shares"})
+ROW_FIELDS = ("id", "account_id", "row_key", "row", "why", "ask", "match_id", "by", "skipped")
 
 
 @dataclass(frozen=True)
@@ -287,6 +298,127 @@ def claim_row(posting: Posting, key: str) -> None:
     Posting.objects.filter(pk=posting.pk, row_key="").update(row_key=key)
 
 
+def take_rows(rows: QuerySet[HeldRow]) -> list[dict]:
+    """Away from "To check". The step keeps them whole, so that undo can put them back."""
+    taken = list(rows.order_by("id").values(*ROW_FIELDS))
+    rows.delete()
+    return taken
+
+
+def remember_rows(action: Action, taken: Iterable[dict], asked: Iterable[dict]) -> None:
+    """Of a row that went, `final` is the key of its final row, `same_as` the entry it was already."""
+    names = ("id", "skipped", "final", "same_as")
+    action.rows_taken = list(taken)
+    action.rows_asked = [{name: row.get(name) for name in names} for row in asked]
+    action.save(update_fields=["rows_taken", "rows_asked"])
+
+
+def pass_on(book: Book, rows: Iterable[dict]) -> None:
+    """These rows do not wait because of an entry. Who undoes that entry gets them back."""
+    for row in rows:
+        keys = [key for key in (row["row_key"], row["final"]) if key]
+        added = Version.objects.filter(before__isnull=True, entry__postings__row_key__in=keys)
+        for action in book.actions.filter(pk__in=added.values("action")):
+            action.rows_taken.append(row | {"same_as": None})
+            action.save(update_fields=["rows_taken"])
+
+
+def _rows_now(book: Book, keys: set[str]) -> tuple[set[str], set[str]]:
+    """Which of these statement rows are recorded, and which are under "To check"."""
+    there = Posting.objects.filter(entry__book=book, row_key__in=keys)
+    waiting = book.held_rows.filter(row_key__in=keys)
+    return tuple(set(rows.values_list("row_key", flat=True)) for rows in (there, waiting))
+
+
+def _draft_at(entry_id: int, action: Action | None = None) -> Draft | None:
+    """What the entry was right after this action, or is now. None when it was not there."""
+    versions = Version.objects.filter(entry=entry_id).order_by("-pk")
+    last = (versions.filter(action__lte=action.pk) if action else versions).first()
+    return Draft.from_json(last.after) if last and last.after else None
+
+
+def _same_money(entry_id: int, action: Action) -> bool:
+    """Nobody made it another move since. A new note does not matter."""
+    then, now = (
+        draft and (draft.kind, draft.date, {(side.account, side.amount) for side in draft.sides})
+        for draft in (_draft_at(entry_id, action), _draft_at(entry_id))
+    )
+    return now is not None and then == now
+
+
+def _take_back(book: Book, action: Action, asked: dict[int, dict]) -> list[int]:
+    """Which rows go: those nobody answered since. One that was an entry before is that again."""
+    found = []
+    for item in book.held_rows.filter(pk__in=asked):
+        skipped, entry = asked[item.pk]["skipped"], asked[item.pk]["same_as"]
+        if item.skipped != skipped:
+            continue
+        if entry and not Posting.objects.filter(row_key=item.row_key).exists():
+            same = Posting.objects.filter(entry=entry, account=item.account_id, row_key="")
+            if not _same_money(entry, action) or not same.update(row_key=item.row_key):
+                continue
+        found.append(item.pk)
+    return found
+
+
+def _keys_back(book: Book, changes: Sequence[Change]) -> set[str]:
+    """The statement rows that these changes record again."""
+    keys = {side.row_key for change in changes if change.after for side in change.after.sides}
+    return keys - {""} - _rows_now(book, keys)[0]
+
+
+def _pairs(book: Book) -> set[tuple[str, str]]:
+    """Every pending row that went because of a final row, with that one."""
+    steps = book.actions.exclude(rows_taken=[]).values_list("rows_taken", flat=True)
+    return {(row["row_key"], row["final"]) for rows in steps for row in rows if row["final"]}
+
+
+def _check_once(
+    book: Book, action: Action, back: set[str], pairs: Iterable[tuple[str, str]]
+) -> None:
+    """A pending row and its final row are one purchase. Both stay only if both were there."""
+    others = {final if pending in back else pending for pending, final in pairs}
+    for posting in Posting.objects.filter(entry__book=book, row_key__in=others):
+        if _draft_at(posting.entry_id, action) is None:
+            message = "This was recorded in another way since, so it would count twice. "
+            raise Problem(message + "Delete that entry first.", code="duplicate", status=409)
+
+
+def _undo_rows(book: Book, action: Action, undone: Action, finals: dict[str, str]) -> None:
+    """Take away what the action asked, unless it is answered, and put back what it took away.
+
+    What is recorded does not wait, also when it was recorded in another way since. `finals` are
+    the pending rows whose final row is back. One that waits only since the action goes too.
+    """
+    asked = {row["id"]: row for row in action.rows_asked}
+    again = Posting.objects.filter(entry__versions__action=undone).exclude(row_key="")
+    old = Q(pk__in=_take_back(book, action, asked))
+    old |= Q(row_key__in=again.values("row_key"), skipped=False)
+    old |= Q(row_key__in=finals, skipped=False, at__gt=action.at)
+    taken = [
+        {"final": finals.get(row["row_key"], ""), "same_as": None} | asked.get(row["id"], {}) | row
+        for row in take_rows(book.held_rows.filter(old))
+    ]
+    for row in action.rows_taken:
+        if row["same_as"]:
+            Posting.objects.filter(entry=row["same_as"], row_key=row["row_key"]).update(row_key="")
+    keys = {key for row in action.rows_taken for key in (row["row_key"], row["final"]) if key}
+    recorded, waiting = _rows_now(book, keys)
+    back, later = {}, []
+    # The step can hold two versions of a row. The newest one comes back.
+    for row in sorted(action.rows_taken, key=lambda row: row["id"]):
+        if not recorded.isdisjoint((row["row_key"], row["final"])):
+            later.append(row)
+        elif row["row_key"] not in waiting:
+            back[row["row_key"]] = row
+    HeldRow.objects.bulk_create(
+        HeldRow(book=book, **{name: row[name] for name in ROW_FIELDS}) for row in back.values()
+    )
+    remember_rows(undone, taken, back.values())
+    # A question asked in the meantime ends too when its entry is back. It belongs to that step.
+    pass_on(book, later + [row for row in taken if row["id"] not in asked])
+
+
 @transaction.atomic
 def undo(book: Book, action_id: int, *, by: str) -> Action:
     """Put back what an action changed. Undoing the same action again does nothing new."""
@@ -298,6 +430,8 @@ def undo(book: Book, action_id: int, *, by: str) -> Action:
         return action.undone_by
     versions = list(action.versions.select_related("entry").order_by("id"))
     current = drafts_of([version.entry for version in versions])
+    old = [side for version in versions if version.before for side in version.before["sides"]]
+    in_use = set().union(*_rows_now(book, {side["row_key"] for side in old} - {""}))
     changes = []
     for version in versions:
         now = current[version.entry_id]
@@ -308,11 +442,19 @@ def undo(book: Book, action_id: int, *, by: str) -> Action:
                 changes.append(Change(version.entry, None))
         elif (now and now.as_given()) == (after and after.as_given()):
             before = Draft.from_json(version.before)
+            if now:  # A row that waits, or is another entry since, is not this entry's any more.
+                own = {side.row_key for side in now.sides}
+                before = before.without_row_keys(in_use - own)
             changes.append(Change(version.entry, before.with_row_keys_of(now)))
         else:
             message = "This entry was changed again. Undo the later change first."
             raise Problem(message, code="changed_later", status=409)
+    back = _keys_back(book, changes)
+    pairs = [pair for pair in _pairs(book) if back.intersection(pair)] if back else []
+    _check_once(book, action, back, pairs)
     action.undone_by = commit(book, changes, kind=Action.Kind.UNDO, by=by)
+    finals = {pending: final for pending, final in pairs if final in back}
+    _undo_rows(book, action, action.undone_by, finals)
     action.save(update_fields=["undone_by"])
     # Undoing an undo brings the first action back, so that one can be undone again.
     book.actions.filter(undone_by=action).update(undone_by=None)

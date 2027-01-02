@@ -9,6 +9,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from django.db import transaction
+from django.db.models import Q
 from pydantic import Field
 
 from moneylamp.book import ledger, questions
@@ -29,7 +30,7 @@ from moneylamp.book.inputs import MOST_LINES, Input
 from moneylamp.book.ledger import Change
 from moneylamp.book.lookup import Lookup, Reference
 from moneylamp.book.matching import Known, Row, day_of, now_final, with_keys
-from moneylamp.book.models import Account, Action, Book, Entry, HeldRow, Posting
+from moneylamp.book.models import Account, Action, Agent, Book, Entry, HeldRow, Posting
 from moneylamp.book.money import show, to_minor
 from moneylamp.book.setup import today
 from moneylamp.book.splits import SplitInput, settled_with, someone_else_paid, tidy_split
@@ -285,19 +286,35 @@ def _sort(book: Book, rows: Sequence[Row], *, ask_first: bool, decided: bool = F
     return result
 
 
-def _drop_old_pending(book: Book, found: Sorted, statement: StatementInput | None) -> None:
-    """A pending row goes when its final row arrives, or when its days are on a statement."""
+def _old_pending(book: Book, found: Sorted, statement: StatementInput | None) -> dict[int, str]:
+    """A pending row goes when its final row arrives, or when its days are on a statement.
+
+    With the key of its final row, when there is one.
+    """
     final = [row for row in (*found.clear, *(row for row, _ in found.known)) if not row.pending]
     accounts = {row.account.pk for row in final}
     waiting = list(
         book.held_rows.filter(why=Why.PENDING, skipped=False, account__in=accounts).order_by("id")
     )
     gone = now_final(waiting, final)
-    on_statement = statement and statement.since and statement.until
-    for item in waiting:
-        listed = on_statement and statement.since <= day_of(item) <= statement.until
-        if listed or item in gone:
-            item.delete()
+    if statement and statement.since and statement.until:
+        listed = (i for i in waiting if statement.since <= day_of(i) <= statement.until)
+        gone = dict.fromkeys(listed, "") | gone
+    return {item.pk: key for item, key in gone.items()}
+
+
+def _same_again(
+    book: Book, asked: list[HeldRow], before: dict[str, dict], agent: Agent | None
+) -> bool:
+    """The same connection asks the same. Two connections can have the same name."""
+    names = ("row", "why", "ask", "by")
+    for row in asked:
+        old = before.get(row.row_key)
+        if old is None or any(getattr(row, name) != old[name] for name in names):
+            return False
+    steps = book.actions.filter(kind=Action.Kind.ADD).exclude(agent=agent).exclude(rows_asked=[])
+    others = {row["id"] for rows in steps.values_list("rows_asked", flat=True) for row in rows}
+    return others.isdisjoint(before[row.row_key]["id"] for row in asked)
 
 
 def _save(
@@ -307,17 +324,28 @@ def _save(
     by: str,
     statement: StatementInput | None = None,
     tidy: bool = True,
+    agent: Agent | None = None,
 ) -> Action | None:
+    same = {}
     for row, posting in found.known:
         if posting:
             ledger.claim_row(posting, row.key)
-    if tidy:
-        _drop_old_pending(book, found, statement)
-    book.held_rows.filter(row_key__in=[row.key for row, _ in found.known], skipped=False).delete()
+            same[row.key] = posting.entry_id
+    final = _old_pending(book, found, statement) if tidy else {}
+    known = [row.key for row, _ in found.known]
     decided = [row.key for row in found.clear]
     decided += [row.key for row, _ in (*found.held, *found.skipped)]
-    book.held_rows.filter(row_key__in=decided).delete()
-    HeldRow.objects.bulk_create(
+    old = Q(pk__in=final) | Q(row_key__in=known, skipped=False) | Q(row_key__in=decided)
+    taken = [
+        row | {"final": final.get(row["id"], ""), "same_as": same.get(row["row_key"])}
+        for row in ledger.take_rows(book.held_rows.filter(old))
+    ]
+    # Rows that went because of an entry from an earlier step come back with that step too.
+    new = {side.row_key for row in found.clear for side in row.draft.sides}
+    early = [row for row in taken if row["same_as"] or row["final"] and row["final"] not in new]
+    ledger.pass_on(book, early)
+    taken = [row | {"final": row["final"] if row["final"] in new else ""} for row in taken]
+    asked = [
         HeldRow(
             book=book,
             account=row.account,
@@ -331,12 +359,20 @@ def _save(
         )
         for group, skipped in ((found.held, False), (found.skipped, True))
         for row, doubt in group
-    )
+    ]
+    before = {row["row_key"]: row for row in taken}
+    # The same call sent twice is no step of its own: its questions stay those of the first.
+    if asked and not found.clear and _same_again(book, asked, before, agent):
+        for row in asked:
+            row.pk = before[row.row_key]["id"]
+    HeldRow.objects.bulk_create(asked)
     if not found.clear:
         return None
     changes = [Change(None, row.draft) for row in found.clear]
     about = statement.model_dump(by_alias=True) if statement else None
-    return ledger.commit(book, changes, kind=Action.Kind.ADD, by=by, statement=about)
+    action = ledger.commit(book, changes, kind=Action.Kind.ADD, by=by, statement=about)
+    ledger.remember_rows(action, taken, [{"id": row.pk, "skipped": row.skipped} for row in asked])
+    return action
 
 
 def _check_statement(
@@ -362,7 +398,9 @@ def _check_statement(
 
 
 @transaction.atomic
-def log(book: Book, data: BatchInput, *, by: str, ask_first: bool = False) -> dict[str, Any]:
+def log(
+    book: Book, data: BatchInput, *, by: str, ask_first: bool = False, agent: Agent | None = None
+) -> dict[str, Any]:
     ledger.lock(book)
     lookup = Lookup(book)
     account = None if data.account is None else lookup.account(data.account)
@@ -372,7 +410,9 @@ def log(book: Book, data: BatchInput, *, by: str, ask_first: bool = False) -> di
     found = _sort(book, rows, ask_first=ask_first)
     action = None
     if data.mode == "record":
-        action = _save(book, found, by=by, statement=data.statement, tidy=not ask_first)
+        action = _save(
+            book, found, by=by, statement=data.statement, tidy=not ask_first, agent=agent
+        )
     entries = list(action.versions.order_by("id").values_list("entry", flat=True)) if action else []
     answer: dict[str, Any] = {
         "recorded": len(entries),

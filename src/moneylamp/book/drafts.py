@@ -111,6 +111,10 @@ class Draft:
                 draft = draft.with_row_key(side.row_key, side.account)
         return draft
 
+    def without_row_keys(self, keys: set[str]) -> Self:
+        gone = (replace(side, row_key="") if side.row_key in keys else side for side in self.sides)
+        return replace(self, sides=tuple(gone))
+
     def as_given(self) -> Self:
         """Without what the app adds: row keys, and the amount that makes a stated balance true."""
         if self.stated is not None:

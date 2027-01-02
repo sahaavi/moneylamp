@@ -151,8 +151,8 @@ def _days_apart(row: Row, posting: Posting) -> int:
     return abs((posting.entry.date - row.draft.date).days)
 
 
-def now_final(waiting: Iterable[HeldRow], final: Iterable[Row]) -> set[HeldRow]:
-    """The pending rows whose final row is here. One final row stands for one pending row.
+def now_final(waiting: Iterable[HeldRow], final: Iterable[Row]) -> dict[HeldRow, str]:
+    """The pending rows whose final row is here, with its key. One stands for one pending row.
 
     The surest pairs count first (this is a "rank-maximal matching"). A pending row stays when one
     of another shop or person could take its place, because then it is not clear which is final.
@@ -177,7 +177,8 @@ def now_final(waiting: Iterable[HeldRow], final: Iterable[Row]) -> set[HeldRow]:
             key: [i for i in items if {i, key} & loose or not {i, key} & beside]
             for key, items in choices.items()
         }
-    return pairs.keys() - _unclear(pairs, choices, settled)
+    unclear = _unclear(pairs, choices, settled)
+    return {item: key for item, key in pairs.items() if item not in unclear}
 
 
 def _pairs(choices: dict[str, list[HeldRow]], before: dict[HeldRow, str]) -> dict[HeldRow, str]:
