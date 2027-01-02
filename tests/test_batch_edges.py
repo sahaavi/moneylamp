@@ -69,8 +69,8 @@ def test_a_move_may_name_both_its_accounts(money, send, account, amount, other_a
 @pytest.mark.parametrize(
     ("sender", "receiver", "fix"),
     [
-        ("Visa", "Dollars", "not on Chequing"),
-        ("Visa", "Visa", "not on Chequing"),
+        ("Visa", "Dollars", "not on Chequing. Send it in a call of its own"),
+        ("Visa", "Visa", "not on Chequing. Send it in a call of its own"),
         ("Chequing", "Chequing", "two different accounts"),
     ],
 )

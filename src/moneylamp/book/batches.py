@@ -153,8 +153,11 @@ def _with_other_account(row: RowInput, account: Account, lookup: Lookup) -> RowI
     for name in ("from_account", "to_account"):
         if lookup.account(getattr(row, name), name) == account:
             return row.model_copy(update={name: None})
-    message = f"This move is not on {account.name}. Send it with one of its accounts as 'account'."
-    raise Problem(message, field="from_account")
+    raise Problem(
+        f"This move is not on {account.name}. Send it in a call of its own, "
+        "with one of its two accounts as 'account'.",
+        field="from_account",
+    )
 
 
 def _entry_input(row: RowInput, account: Account, lookup: Lookup) -> EntryInput:
