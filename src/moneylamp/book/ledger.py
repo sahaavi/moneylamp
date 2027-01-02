@@ -120,7 +120,7 @@ def _write(book: Book, changes: Sequence[Change]) -> list[Entry]:
     Share.objects.filter(entry__in=existing).delete()
     entries = []
     for change in changes:
-        entry = change.entry or Entry(book=book)
+        entry = change.entry or Entry(book=book, recorded_on=today(book))
         entry.deleted = change.after is None
         for name in ENTRY_FIELDS if change.after else ():
             setattr(entry, name, getattr(change.after, name))

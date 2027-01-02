@@ -15,7 +15,8 @@ from moneylamp.book.lookup import Lookup
 from moneylamp.book.models import Account, Action, Book, Entry
 from moneylamp.book.money import check_currency, convert, show, to_minor
 from moneylamp.book.setup import today
-from moneylamp.book.worth import PUT_IN, dated
+from moneylamp.book.stated import DEPOSIT
+from moneylamp.book.worth import moves
 from moneylamp.problems import Problem
 
 Kind = Literal["chequing", "savings", "cash", "card", "loan", "investment", "other"]
@@ -102,17 +103,28 @@ def change_account(account: Account, data: AccountChange) -> Account:
 
 
 def raw_balance(account: Account, day: date | None = None) -> int:
-    postings = dated(account.postings).filter(day__lte=day) if day else account.postings
-    return postings.aggregate(total=Sum("amount"))["total"] or 0
+    if day:
+        return sum(amount for *_, amount in moves(account.postings, day))
+    return account.postings.aggregate(total=Sum("amount"))["total"] or 0
+
+
+def _started(account: Account, day: date) -> bool:
+    """A value is known by this day, or a deposit into an investment. What comes after is a change."""
+    known = Q(entry__stated__isnull=False)
+    if account.kind == Account.Kind.INVESTMENT:
+        known |= DEPOSIT
+    return account.postings.filter(known, entry__date__lte=day).exists()
 
 
 @transaction.atomic
 def set_balance(account: Account, data: BalanceInput, *, by: str) -> Action:
     """The real balance or value on a day. The difference is a correction, not spending.
 
-    The oldest one is the starting balance. All later ones are corrections.
+    The oldest one is the starting balance, but not of an investment that had a deposit before. All
+    later ones are corrections.
     """
     ledger.lock(account.book)
+    account.refresh_from_db(fields=["kind"])  # it may have changed while this waited
     _check_own(account)
     lookup = Lookup(account.book)
     day = read_date(data.date, lookup, ahead=0)
@@ -126,7 +138,7 @@ def set_balance(account: Account, data: BalanceInput, *, by: str) -> Action:
     kinds, changes = Entry.Kind, []
     openings = Entry.objects.filter(postings__account=account, kind=kinds.OPENING)
     later = list(openings.filter(date__gt=day))
-    kind = kinds.OPENING if later or not openings.exists() else kinds.CORRECTION
+    kind = kinds.OPENING if later or not _started(account, day) else kinds.CORRECTION
     for entry, draft in zip(later, ledger.drafts_of(later).values(), strict=True):
         changes.append(Change(entry, replace(draft, kind=kinds.CORRECTION)))
     draft = replace(balance_draft(account, difference, day, kind, lookup), stated=wanted)
@@ -138,10 +150,12 @@ def overview(book: Book) -> dict:
     """Every account with today's balance, and what everything is worth together."""
     lookup, now = Lookup(book), today(book)
     home, known = book.home_currency, Q(postings__entry__date__lte=now)
+    kinds = (Entry.Kind.OPENING, Entry.Kind.TRANSFER)
+    own = Q(postings__entry__kind__in=kinds) | Q(postings__entry__starts=True)
     accounts = book.accounts.annotate(
         total=Sum("postings__amount", filter=known),
         entry_count=Count("postings"),
-        put_in=Sum("postings__amount", filter=known & Q(postings__entry__kind__in=PUT_IN)),
+        put_in=Sum("postings__amount", filter=known & own),
         valued_on=Max(
             "postings__entry__date", filter=known & Q(postings__entry__stated__isnull=False)
         ),

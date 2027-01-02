@@ -246,6 +246,10 @@ class Entry(models.Model):
     copy_of = models.ForeignKey("self", on_delete=models.CASCADE, null=True, related_name="copies")
     # Only for a correction: what the account showed that day. The amount follows from it.
     stated = models.BigIntegerField(null=True)
+    # The day it was where the person lived then. It stays, also when they move to another time zone.
+    recorded_on = models.DateField()
+    # Only for a correction of an investment: is it the start, because nothing was put in before?
+    starts = models.BooleanField(null=True)
     deleted = models.BooleanField(default=False)
 
     class Meta:

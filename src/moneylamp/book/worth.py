@@ -2,31 +2,38 @@
 
 from calendar import monthrange
 from collections import defaultdict
+from collections.abc import Iterator
 from datetime import date, timedelta
 from itertools import accumulate
 from typing import Any
 
-from django.db.models import Case, F, Min, OuterRef, QuerySet, Subquery, Sum, When
-from django.db.models.functions import TruncMonth
+from django.db.models import Q, QuerySet, Sum
 
 from moneylamp.book.lookup import Lookup
 from moneylamp.book.models import Account, Book, Entry, Posting
 from moneylamp.book.money import convert, show
 from moneylamp.book.setup import today
 
-# A starting balance was there before the first entry, even when it was given for a later day.
-_FIRST = Posting.objects.filter(account=OuterRef("account")).order_by("entry__date")
-_COUNTS_FROM = Case(
-    When(entry__kind=Entry.Kind.OPENING, then=Subquery(_FIRST.values("entry__date")[:1])),
-    default=F("entry__date"),
-)
+# What was there before the first entry. `stated.keep` says which correction is one.
+START = Q(entry__kind=Entry.Kind.OPENING) | Q(entry__starts=True)
 # Money that was moved into an investment. All other changes of its value are growth.
-PUT_IN = (Entry.Kind.OPENING, Entry.Kind.TRANSFER)
+PUT_IN = START | Q(entry__kind=Entry.Kind.TRANSFER)
 
 
-def dated(postings: QuerySet[Posting]) -> QuerySet[Posting]:
-    """With the day from which each amount counts."""
-    return postings.annotate(day=_COUNTS_FROM)
+def moves(postings: QuerySet[Posting], until: date) -> Iterator[tuple[int, date, bool, int]]:
+    """What each day brought to each account, and if it was put in.
+
+    A start counts from the first day of its account, even when it was given for a later day. One
+    query reads it all, so what is recorded meanwhile cannot look like growth.
+    """
+    sums = postings.annotate(start=START, put_in=PUT_IN).order_by("entry__date")
+    sums = sums.values_list("account", "entry__date", "start", "put_in").annotate(Sum("amount"))
+    first: dict[int, date] = {}
+    for account, day, start, put_in, amount in sums:
+        first.setdefault(account, day)
+        counts = first[account] if start else day
+        if counts <= until:
+            yield account, counts, bool(put_in), amount
 
 
 def _month_ends(first: date, last: date) -> list[date]:
@@ -41,14 +48,11 @@ def _month_ends(first: date, last: date) -> list[date]:
 def worth(book: Book, months: int = 12) -> dict[str, Any]:
     """Each account keeps its own currency until the end of the month, then the rate of that day."""
     now, lookup, home = today(book), Lookup(book), book.home_currency
-    sides = dated(Posting.objects.filter(entry__book=book).exclude(account=None))
-    sums = sides.filter(day__lte=now).annotate(month=TruncMonth("day"))
-    sums = sums.values("month", "account__pk")
-    sums = sums.annotate(total=Sum("amount")).order_by("month")
+    sides = Posting.objects.filter(entry__book=book).exclude(account=None)
     currencies = dict(book.accounts.values_list("pk", "currency"))
     moved: dict[date, list[tuple[int, int]]] = defaultdict(list)
-    for row in sums:
-        moved[row["month"]].append((row["account__pk"], row["total"]))
+    for account, day, _, amount in moves(sides, now):
+        moved[day.replace(day=1)].append((account, amount))
     if not moved:
         return {"currency": home, "rows": []}
     balances, rows = dict.fromkeys(currencies, 0), []
@@ -73,11 +77,9 @@ def worth(book: Book, months: int = 12) -> dict[str, Any]:
     return {"currency": home, "rows": rows[-months:]}
 
 
-def _by_day(postings: QuerySet[Posting], days: list[date]) -> list[int]:
+def _by_day(moved: dict[date, int], days: list[date]) -> list[int]:
     """The sum up to the end of each day."""
-    before = postings.filter(day__lt=days[0]).aggregate(total=Sum("amount"))["total"] or 0
-    rows = postings.filter(day__gte=days[0]).values_list("day")
-    moved = dict(rows.annotate(total=Sum("amount")))
+    before = sum(amount for day, amount in moved.items() if day < days[0])
     return list(accumulate((moved.get(day, 0) for day in days), initial=before))[1:]
 
 
@@ -87,16 +89,19 @@ def balances(account: Account, days: int = 90) -> dict[str, Any]:
     if invested:
         days = 365  # its value is known once a month or less
     now, sign = today(account.book), -1 if account.is_debt else 1
-    postings = dated(account.postings).filter(day__lte=now)
-    first = postings.aggregate(first=Min("day"))["first"] or now
+    total, put_in = defaultdict(int), defaultdict(int)
+    for _, day, own, amount in moves(account.postings, now):
+        total[day] += amount
+        put_in[day] += amount if own else 0
+    first = min(total, default=now)
     since = max(first, now - timedelta(days=days - 1))
     dates = [since + timedelta(days=number) for number in range((now - since).days + 1)]
 
-    def shown(postings: QuerySet[Posting]) -> list[str]:
-        return [show(sign * amount, account.currency) for amount in _by_day(postings, dates)]
+    def shown(moved: dict[date, int]) -> list[str]:
+        return [show(sign * amount, account.currency) for amount in _by_day(moved, dates)]
 
-    columns = {"date": [day.isoformat() for day in dates], "balance": shown(postings)}
+    columns = {"date": [day.isoformat() for day in dates], "balance": shown(total)}
     if invested:
-        columns["put_in"] = shown(postings.filter(entry__kind__in=PUT_IN))
+        columns["put_in"] = shown(put_in)
     rows = [dict(zip(columns, row, strict=True)) for row in zip(*columns.values(), strict=True)]
     return {"currency": account.currency, "rows": rows}
