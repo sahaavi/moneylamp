@@ -106,11 +106,18 @@ def raw_balance(account: Account, day: date | None = None) -> int:
     return postings.aggregate(total=Sum("amount"))["total"] or 0
 
 
+def _started_empty(account: Account, day: date) -> bool:
+    """An investment with a deposit by this day. What it is worth more or less is growth or loss."""
+    moved = account.postings.filter(entry__kind=Entry.Kind.TRANSFER, entry__date__lte=day)
+    return account.kind == Account.Kind.INVESTMENT and moved.filter(amount__gt=0).exists()
+
+
 @transaction.atomic
 def set_balance(account: Account, data: BalanceInput, *, by: str) -> Action:
     """The real balance or value on a day. The difference is a correction, not spending.
 
-    The oldest one is the starting balance. All later ones are corrections.
+    The oldest one is the starting balance, unless the account started empty. All later ones are
+    corrections.
     """
     ledger.lock(account.book)
     _check_own(account)
@@ -126,7 +133,8 @@ def set_balance(account: Account, data: BalanceInput, *, by: str) -> Action:
     kinds, changes = Entry.Kind, []
     openings = Entry.objects.filter(postings__account=account, kind=kinds.OPENING)
     later = list(openings.filter(date__gt=day))
-    kind = kinds.OPENING if later or not openings.exists() else kinds.CORRECTION
+    started = openings.exists() or _started_empty(account, day)
+    kind = kinds.OPENING if later or not started else kinds.CORRECTION
     for entry, draft in zip(later, ledger.drafts_of(later).values(), strict=True):
         changes.append(Change(entry, replace(draft, kind=kinds.CORRECTION)))
     draft = replace(balance_draft(account, difference, day, kind, lookup), stated=wanted)

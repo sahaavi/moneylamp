@@ -23,13 +23,13 @@ def value(api, amount, day, name="Fund", **more):
     return api.post(path, {"balance": amount, "date": day}, **more)
 
 
-def deposit(api, amount, day):
-    move = {"kind": "transfer", "account": "Chequing", "to_account": "Fund"}
+def deposit(api, amount, day, name="Fund"):
+    move = {"kind": "transfer", "account": "Chequing", "to_account": name}
     return api.post("entries", move | {"amount": amount, "date": day})
 
 
-def fund(api):
-    now = account(api)
+def fund(api, name="Fund"):
+    now = account(api, name)
     return now["balance"], now["put_in"], str(now["valued_on"])
 
 
@@ -172,6 +172,51 @@ def test_the_first_value_is_the_starting_balance(money):
     money.post("accounts", {"name": "New plan", "kind": "investment", "balance": "0"})
     value(money, "10", "2026-12-26", "New plan")
     assert account(money, "New plan")["put_in"] == "0.00"
+
+
+@pytest.mark.parametrize("worth", ["230.00", "150.00"])
+def test_the_first_value_after_a_deposit_is_growth_or_a_loss(money, worth):
+    """What went in before is known, so the investment started with nothing."""
+    money.post("accounts", {"name": "New fund", "kind": "investment"})
+    deposit(money, "200", "2026-12-05", "New fund")
+    done = value(money, worth, "2026-12-20", "New fund")
+    assert fund(money, "New fund") == (worth, "200.00", "2026-12-20")
+    seen = history(money, "New fund")
+    days = ("2026-12-05", "2026-12-19", "2026-12-20")
+    assert [seen[day] for day in days] == ["200.00", "200.00", worth]
+    money.post(f"actions/{done['action']}/undo")
+    assert fund(money, "New fund") == ("200.00", "200.00", "None")
+
+
+def test_a_value_from_before_the_first_deposit_says_what_was_there(money):
+    money.post("accounts", {"name": "New fund", "kind": "investment"})
+    deposit(money, "200", "2026-12-05", "New fund")
+    value(money, "1230", "2026-12-20", "New fund")
+    older = value(money, "1000", "2026-12-01", "New fund")
+    assert fund(money, "New fund") == ("1230.00", "1200.00", "2026-12-20")
+    money.post(f"actions/{older['action']}/undo")
+    assert fund(money, "New fund") == ("1230.00", "200.00", "2026-12-20")
+
+
+def test_a_first_value_without_a_deposit_before_it_is_the_start(money):
+    """Money that only went out was there before. Other accounts do not grow."""
+    money.post("accounts", {"name": "Old plan", "kind": "investment"})
+    move = {"kind": "transfer", "account": "Old plan", "to_account": "Chequing", "amount": "50"}
+    money.post("entries", move | {"date": "2026-12-05"})
+    deposit(money, "20", "2026-12-22", "Old plan")
+    value(money, "500", "2026-12-20", "Old plan")
+    assert fund(money, "Old plan") == ("520.00", "520.00", "2026-12-20")
+    money.post("accounts", {"name": "Savings", "kind": "savings"})
+    deposit(money, "200", "2026-12-05", "Savings")
+    value(money, "230", "2026-12-20", "Savings")
+    assert history(money, "Savings")["2026-12-05"] == "230.00"
+
+
+def test_a_typed_starting_balance_stays_the_start(money):
+    """Also when a deposit and a value from before it are recorded later."""
+    deposit(money, "500", "2026-09-10")
+    value(money, "900", "2026-09-20")
+    assert fund(money) == ("1000.00", "900.00", "2026-10-01")
 
 
 def test_what_is_still_to_come_does_not_count_yet(money):

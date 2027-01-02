@@ -172,6 +172,14 @@ def test_the_value_of_an_investment(api, agent):
     assert agent("get_overview")["accounts"][-1]["balance"] == "1000.00"
 
 
+def test_the_first_value_of_an_investment_after_a_deposit(api, agent):
+    agent("save_setup", accounts=[{"name": "Fund", "kind": "investment"}])
+    move = {"kind": "transfer", "amount": "200", "to_account": "Fund", "date": "2026-12-05"}
+    log(agent, description="Into the fund", **move)
+    done = agent("set_balance", account="Fund", balance="230", date="2026-12-20")
+    assert (done["account"]["balance"], done["account"]["put_in"]) == ("230.00", "200.00")
+
+
 def test_bills_and_what_is_unusual(api, agent):
     api.post("accounts", {"name": "Mastercard", "kind": "card"})
     for month in (10, 11, 12):
