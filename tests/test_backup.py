@@ -15,7 +15,7 @@ from django.db.migrations.executor import MigrationExecutor
 
 from conftest import send_mcp
 from moneylamp import backup
-from moneylamp.book.models import Entry
+from moneylamp.book.models import Book, Entry
 from moneylamp.people.models import User
 from moneylamp.problems import Problem
 
@@ -215,6 +215,21 @@ def test_what_was_there_before_an_update_gets_the_day_of_recording(
     assert Entry.objects.get().recorded_on == date(2026, 12, day)
     backup.put_back(file)
     assert Entry.objects.get().recorded_on == date(2026, 12, day)
+
+
+def test_a_time_zone_that_this_computer_does_not_know_stops_nobody(api, make_book, make_api):
+    """It can come with a backup from another computer. The other books have nothing to do with it."""
+    api.post("accounts", {"name": "Chequing", "balance": "50"})
+    make_api(make_book("Alex").user).post("accounts", {"name": "Savings", "balance": "70"})
+    Book.objects.filter(name="Robin").update(time_zone="Asia/Nowhere")
+    file = io.BytesIO()
+    try:
+        MigrationExecutor(connection).migrate([("book", "0010_rows_to_check")])
+        backup.write(file)
+    finally:
+        call_command("migrate", verbosity=0)
+    backup.put_back(file)
+    assert [entry.recorded_on for entry in Entry.objects.all()] == [date(2026, 12, 26)] * 2
 
 
 def test_prepare_saves_everything_before_an_update(folder, monkeypatch, capsys):

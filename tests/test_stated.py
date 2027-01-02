@@ -6,6 +6,8 @@ from datetime import date, timedelta
 import pytest
 from django.db import connection
 
+from moneylamp.book import ledger
+
 
 @pytest.fixture
 def money(api):
@@ -302,6 +304,77 @@ def test_another_time_zone_does_not_move_a_purchase_into_a_balance(money, freeze
     move_to_dhaka(money, freeze_day)
     money.post("entries", spent | {"date": "2026-12-15"})
     assert account(money, "Chequing")["balance"] == "4800.00"
+
+
+def move_to(api, zone):
+    book = {"name": "Robin", "home_currency": "CAD", "time_zone": zone}
+    assert api.put("book", book)["time_zone"] == zone
+
+
+def test_the_first_of_two_values_for_a_day_is_the_start(money):
+    """The first one was given for yesterday. Further west, the second one is for today."""
+    move_to(money, "Asia/Dhaka")
+    money.post("accounts", {"name": "New fund", "kind": "investment"})
+    first = deposit(money, "200", "2026-12-05", "New fund")
+    value(money, "230", "2026-12-26", "New fund")
+    move_to(money, "America/Vancouver")
+    value(money, "210", "2026-12-26", "New fund")
+    money.post(f"actions/{first['action']}/undo")
+    assert fund(money, "New fund") == ("210.00", "230.00", "2026-12-26")
+    days = money.get(f"accounts/{account(money, 'New fund')['id']}/balances")["rows"]
+    assert (days[-1]["balance"], days[-1]["put_in"]) == ("210.00", "230.00")
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_another_kind_of_account_keeps_its_days(money, when):
+    money.post("accounts", {"name": "New fund", "kind": "investment"})
+    late = deposit(money, "200", "2026-12-05", "New fund")
+    move = {"kind": "transfer", "account": "New fund", "to_account": "Chequing", "amount": "50"}
+    money.post("entries", move | {"date": "2026-12-07"})
+    value(money, "230", "2026-12-20", "New fund")
+    change = f"accounts/{account(money, 'New fund')['id']}", {"kind": "savings"}
+    if when == "before":
+        money.patch(*change)
+    money.delete(f"entries/{late['id']}")
+    if when == "after":
+        money.patch(*change)
+    assert set(history(money, "New fund").values()) == {"230.00"}
+    older = value(money, "210", "2026-12-10", "New fund")
+    assert history(money, "New fund")["2026-12-07"] == "210.00"
+    money.post(f"actions/{older['action']}/undo")
+    assert set(history(money, "New fund").values()) == {"230.00"}
+
+
+def test_a_starting_balance_of_tomorrow_stays_in_the_days_before(money):
+    """It was given in Dhaka, where it was tomorrow already."""
+    move_to(money, "Asia/Dhaka")
+    money.post("accounts", {"name": "Savings", "balance": "1000", "as_of": "2026-12-27"})
+    spent = {"kind": "expense", "account": "Savings", "amount": "100", "date": "2026-11-07"}
+    money.post("entries", spent)
+
+    def november():
+        worth = {row["date"]: row["net"] for row in money.get("worth")["rows"]}
+        return history(money, "Savings")["2026-11-30"], worth["2026-11-30"]
+
+    assert november() == ("1000.00", "7000.00")
+    move_to(money, "America/Vancouver")
+    assert november() == ("1000.00", "7000.00")
+
+
+def test_a_value_that_waits_for_another_kind_of_account_is_its_start(money, monkeypatch):
+    """Both arrive at once, and the change of the account is the first to get through."""
+    money.post("accounts", {"name": "New fund", "kind": "investment"})
+    number, lock = account(money, "New fund")["id"], ledger.lock
+
+    def wait(*books):
+        monkeypatch.setattr(ledger, "lock", lock)
+        money.patch(f"accounts/{number}", {"kind": "savings"})
+        deposit(money, "200", "2026-12-05", "New fund")
+        lock(*books)
+
+    monkeypatch.setattr(ledger, "lock", wait)
+    money.post(f"accounts/{number}/balance", {"balance": "230", "date": "2026-12-20"})
+    assert history(money, "New fund")["2026-12-05"] == "230.00"
 
 
 @pytest.mark.parametrize("page", ["accounts", "accounts/{}/balances"])

@@ -15,7 +15,8 @@ from moneylamp.book.lookup import Lookup
 from moneylamp.book.models import Account, Action, Book, Entry
 from moneylamp.book.money import check_currency, convert, show, to_minor
 from moneylamp.book.setup import today
-from moneylamp.book.worth import DEPOSIT, PUT_IN, VALUE, first_known, is_start
+from moneylamp.book.stated import DEPOSIT
+from moneylamp.book.worth import moves
 from moneylamp.problems import Problem
 
 Kind = Literal["chequing", "savings", "cash", "card", "loan", "investment", "other"]
@@ -102,18 +103,16 @@ def change_account(account: Account, data: AccountChange) -> Account:
 
 
 def raw_balance(account: Account, day: date | None = None) -> int:
-    postings = account.postings
     if day:
-        by_then = Q(entry__date__lte=day)
-        if not postings.filter(by_then).exists():
-            return 0
-        postings = postings.filter(by_then | is_start(account.book, account=account))
-    return postings.aggregate(total=Sum("amount"))["total"] or 0
+        return sum(amount for *_, amount in moves(account.postings, day))
+    return account.postings.aggregate(total=Sum("amount"))["total"] or 0
 
 
 def _started(account: Account, day: date) -> bool:
     """A value is known by this day, or a deposit into an investment. What comes after is a change."""
-    known = VALUE | DEPOSIT if account.kind == Account.Kind.INVESTMENT else VALUE
+    known = Q(entry__stated__isnull=False)
+    if account.kind == Account.Kind.INVESTMENT:
+        known |= DEPOSIT
     return account.postings.filter(known, entry__date__lte=day).exists()
 
 
@@ -125,6 +124,7 @@ def set_balance(account: Account, data: BalanceInput, *, by: str) -> Action:
     later ones are corrections.
     """
     ledger.lock(account.book)
+    account.refresh_from_db(fields=["kind"])  # it may have changed while this waited
     _check_own(account)
     lookup = Lookup(account.book)
     day = read_date(data.date, lookup, ahead=0)
@@ -150,7 +150,8 @@ def overview(book: Book) -> dict:
     """Every account with today's balance, and what everything is worth together."""
     lookup, now = Lookup(book), today(book)
     home, known = book.home_currency, Q(postings__entry__date__lte=now)
-    own = Q(postings__entry__kind__in=PUT_IN) | Q(postings__in=first_known(book))
+    kinds = (Entry.Kind.OPENING, Entry.Kind.TRANSFER)
+    own = Q(postings__entry__kind__in=kinds) | Q(postings__entry__starts=True)
     accounts = book.accounts.annotate(
         total=Sum("postings__amount", filter=known),
         entry_count=Count("postings"),

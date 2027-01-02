@@ -2,9 +2,17 @@
 
 from collections import defaultdict
 from datetime import date
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.db import migrations, models
+
+
+def zone_info(name):
+    """A name that this computer does not know must not stop the update for everybody."""
+    try:
+        return ZoneInfo(name)
+    except ZoneInfoNotFoundError:
+        return ZoneInfo("UTC")  # at most one day off
 
 
 def fill(apps, schema_editor):
@@ -14,7 +22,7 @@ def fill(apps, schema_editor):
     )
     days = defaultdict(list)
     for entry, zone, first in versions.annotate(first=models.Min("action__at")):
-        days[first.astimezone(ZoneInfo(zone)).date()].append(entry)
+        days[first.astimezone(zone_info(zone)).date()].append(entry)
     entries = apps.get_model("book", "Entry").objects
     for day, recorded in days.items():
         entries.filter(pk__in=recorded).update(recorded_on=day)

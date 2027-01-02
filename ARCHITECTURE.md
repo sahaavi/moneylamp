@@ -41,8 +41,10 @@ row that is unclear waits under "To check" with a question. Clear rows are one a
 "The fund was worth 15,020 on November 30" is a correction that remembers the figure (`stated`). When something older is
 recorded later, `stated.py` works the correction out again, so that day stays as it was given. A starting balance works
 the same way. The first value of an investment is its start too, unless a deposit came before it: then it started with
-nothing, and the rest is growth or loss. A balance for a past day has all of that day in it. So each entry keeps the day
-it was recorded (`recorded_on`), and another time zone changes no figure.
+nothing, and the rest is growth or loss. `stated.py` decides this when something changes and keeps it on the entry
+(`starts`). The pages only read it, so another kind of account changes no day that was. A balance for a past day has all
+of that day in it. So each entry also keeps the day it was recorded (`recorded_on`), and another time zone changes no
+figure.
 
 ## Groups
 A group is one more account in each member's own book. Its balance is what the group owes you. Rent of 1,800 that you
