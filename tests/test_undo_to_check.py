@@ -141,6 +141,17 @@ def test_undo_takes_a_question_away_that_a_repeated_call_asked_again(money, agen
     check_undo_and_back(money, done["undo_id"], ([], []))
 
 
+@pytest.mark.parametrize("both_first", [True, False])
+def test_a_move_repeated_with_one_or_both_accounts_is_the_same_question(money, agent, both_first):
+    one = MOVE | UNSURE | {"to_account": "Visa"}
+    both = one | {"from_account": "Chequing"}
+    first, second = (both, one) if both_first else (one, both)
+    step = send(agent, {}, first, account="Chequing")["undo_id"]
+    send(agent, {}, second, account="Chequing")
+    undo(money, step)
+    assert (checks(money), recorded(money)) == ([], [])
+
+
 def test_a_question_asked_while_a_step_was_undone_waits_again(money, agent):
     step = send(agent, {})["undo_id"]
     undone = undo(money, step)

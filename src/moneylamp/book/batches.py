@@ -169,7 +169,7 @@ def _entry_input(row: RowInput, account: Account, lookup: Lookup) -> EntryInput:
     if "category" in row.model_fields_set:
         given["category"] = row.category
     for name in ("from_account", "to_account"):
-        if row.kind == "transfer" and row.other_amount is None and getattr(row, name) is not None:
+        if row.kind == "transfer" and not row.other_amount and getattr(row, name) is not None:
             other = lookup.account(getattr(row, name), name)
             if other.currency != account.currency:
                 message = f"What was the amount on {other.name}, in {other.currency}?"
@@ -217,7 +217,9 @@ def _read_row(row: RowInput, ref: str, account: Account | None, lookup: Lookup) 
     row = _with_other_account(row, account, lookup)
     draft = build(_entry_input(row, account, lookup), lookup, bank_text=row.description)
     side = next(side for side in draft.sides if side.account == account.pk)
-    data = row.model_dump(mode="json", exclude_unset=True, by_alias=True)
+    # Naming one account or both is the same question, so both ways keep the same row.
+    silent = {name for name in ("from_account", "to_account") if getattr(row, name) is None}
+    data = row.model_dump(mode="json", exclude_unset=True, by_alias=True, exclude=silent)
     data |= _tidied(row, draft, side, account, lookup)
     return Row(ref=ref, account=account, draft=draft, side=side, data=data)
 

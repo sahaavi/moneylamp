@@ -54,6 +54,16 @@ def test_a_move_between_currencies_needs_both_amounts(money, send):
     assert send("Dollars", away)["errors"][0]["field"] == "other_amount"
 
 
+@pytest.mark.parametrize("names", [{}, {"to_account": "Dollars"}])
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_a_blank_other_amount_is_a_missing_one(money, send, names, blank):
+    move = {"kind": "transfer", "from_account": "Chequing", "amount": "100", "other_amount": blank}
+    answer = send("Dollars", move | names, {"description": "Snack"})
+    assert [error["field"] for error in answer["errors"]] == ["other_amount"]
+    assert answer["recorded"] == 0
+    assert not Entry.objects.exclude(kind="opening").exists()
+
+
 @pytest.mark.parametrize(
     ("account", "amount", "other_amount"), [("Chequing", "137", "100"), ("Dollars", "100", "137")]
 )
@@ -85,7 +95,7 @@ def test_a_waiting_move_keeps_only_the_other_account(money, send):
     """The page shows the account of the row itself, so it would be there twice."""
     send("Visa", PAID_IN | {"to_account": "visa", "status": "pending"})
     row = checks(money)[0]["row"]
-    assert (row["from_account"], row["to_account"]) == ("Chequing", None)
+    assert (row["from_account"], "to_account" in row) == ("Chequing", False)
     assert send("Visa", PAID_IN)["recorded"] == 1
     assert checks(money) == []
 
