@@ -32,8 +32,10 @@ def log(agent, account="Visa", **row):
 
 
 def test_the_whole_tool_list_is_small(agent):
-    tools = send_mcp({"method": "tools/list"}, agent.token).json()["result"]["tools"]
-    text = json.dumps(tools)
+    answer = send_mcp({"method": "tools/list"}, agent.token)
+    tools = answer.json()["result"]["tools"]
+    text = json.dumps(tools, separators=(",", ":"))
+    assert text in answer.text, "It is sent with spaces that nobody needs"
     assert len(text) < 12_000
     assert "$ref" not in text
     kinds = tools[1]["inputSchema"]["properties"]["rows"]["items"]["properties"]["kind"]
