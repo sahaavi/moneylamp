@@ -14,36 +14,39 @@ from moneylamp.book.models import Account, Book, Entry, Posting
 from moneylamp.book.money import convert, show
 from moneylamp.book.setup import today
 
-_OF_ACCOUNT = Posting.objects.filter(account=OuterRef("account"))
 DEPOSIT = Q(entry__kind=Entry.Kind.TRANSFER, amount__gt=0)
 VALUE = Q(entry__stated__isnull=False)
-# A value has all of its day in it, so a deposit on the same day comes first.
-_FIRST_KNOWN = _OF_ACCOUNT.filter(DEPOSIT | VALUE).order_by(
-    "entry__date", F("entry__stated").asc(nulls_first=True), "entry"
+# The first that is known of each investment. A value has all of its day in it, so on one day the
+# kinds go from Z to A: a transfer, the starting balance, a correction.
+_FIRST_KNOWN = (
+    Posting.objects.filter(DEPOSIT | VALUE, account__kind=Account.Kind.INVESTMENT)
+    .order_by("account", "entry__date", "-entry__kind", "entry")
+    .distinct("account")
 )
-# What was there from the start: a starting balance, or the first value of an investment when no
-# deposit came before it.
-_START = Q(entry__kind=Entry.Kind.OPENING) | Q(
-    entry__kind=Entry.Kind.CORRECTION,
-    account__kind=Account.Kind.INVESTMENT,
-    pk=Subquery(_FIRST_KNOWN.values("pk")[:1]),
-)
-# It was there before the first entry, even when it was given for a later day.
-_FIRST = _OF_ACCOUNT.order_by("entry__date")
-_COUNTS_FROM = Case(
-    When(_START, then=Subquery(_FIRST.values("entry__date")[:1])),
-    default=F("entry__date"),
-)
+_FIRST = Posting.objects.filter(account=OuterRef("account")).order_by("entry__date")
+
+
+def _start() -> Q:
+    """A starting balance, or the first value of an investment when no deposit came before it.
+
+    The few ids are read first: inside the other queries they would be worked out again and again.
+    """
+    first = list(_FIRST_KNOWN.values_list("pk", flat=True))
+    return Q(entry__kind=Entry.Kind.OPENING) | Q(entry__kind=Entry.Kind.CORRECTION, pk__in=first)
 
 
 def dated(postings: QuerySet[Posting]) -> QuerySet[Posting]:
-    """With the day from which each amount counts."""
-    return postings.annotate(day=_COUNTS_FROM)
+    """With the day from which each amount counts.
+
+    The start was there before the first entry, even when it was given for a later day.
+    """
+    first_day = Subquery(_FIRST.values("entry__date")[:1])
+    return postings.annotate(day=Case(When(_start(), then=first_day), default=F("entry__date")))
 
 
 def put_in(postings: QuerySet[Posting]) -> QuerySet[Posting]:
     """Money that was moved into an investment. All other changes of its value are growth."""
-    return postings.filter(Q(entry__kind=Entry.Kind.TRANSFER) | _START)
+    return postings.filter(Q(entry__kind=Entry.Kind.TRANSFER) | _start())
 
 
 def _month_ends(first: date, last: date) -> list[date]:

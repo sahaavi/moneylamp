@@ -252,6 +252,16 @@ def test_a_deposit_on_the_day_of_the_first_value_is_in_it(money):
     assert fund(money, "New fund") == ("230.00", "200.00", "2026-12-20")
 
 
+def test_a_lower_value_on_the_day_of_the_start_is_a_loss(money):
+    money.post("accounts", {"name": "Typed", "kind": "investment", "balance": "1000"})
+    value(money, "950", "2026-12-26", "Typed")
+    assert fund(money, "Typed") == ("950.00", "1000.00", "2026-12-26")
+    money.post("accounts", {"name": "Given", "kind": "investment"})
+    value(money, "1000", "2026-12-20", "Given")
+    value(money, "900", "2026-12-20", "Given")
+    assert fund(money, "Given") == ("900.00", "1000.00", "2026-12-20")
+
+
 def test_a_value_stays_true_when_the_account_is_no_investment_any_more(money):
     money.post("accounts", {"name": "New fund", "kind": "investment"})
     deposit(money, "200", "2026-12-05", "New fund")
