@@ -35,7 +35,10 @@ class Refused(Exception):
 
 
 def _answer(body: dict, message_id: Any = None, status: int = 200) -> JsonResponse:
-    return JsonResponse({"jsonrpc": "2.0", "id": message_id} | body, status=status)
+    # Without spaces: an agent reads the whole list of tools in every chat.
+    short = {"separators": (",", ":")}
+    answer = {"jsonrpc": "2.0", "id": message_id} | body
+    return JsonResponse(answer, status=status, json_dumps_params=short)
 
 
 def _read(request: HttpRequest) -> dict:
